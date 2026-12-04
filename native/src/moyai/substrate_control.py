@@ -159,9 +159,18 @@ class SubstrateControl:
                 except (TimeoutError, httpx.TransportError, WorkspaceUnavailableError):
                     raise WorkspaceUnavailableError("Substrate command outcome is uncertain") from None
                 if result.get("state") == "done":
-                    stdout = base64.b64decode(result["out"], validate=True).decode("utf-8", "replace")
-                    stderr = base64.b64decode(result["err"], validate=True).decode("utf-8", "replace")
-                    if result.get("timed_out"):
+                    if type(result.get("exit_code")) is not int or type(result.get("timed_out")) is not bool:
+                        raise WorkspaceUnavailableError("Invalid Substrate command result; outcome is uncertain")
+                    try:
+                        stdout_bytes = base64.b64decode(result["out"], validate=True)
+                        stderr_bytes = base64.b64decode(result["err"], validate=True)
+                    except (KeyError, TypeError, ValueError):
+                        raise WorkspaceUnavailableError("Invalid Substrate command result; outcome is uncertain") from None
+                    if len(stdout_bytes) > 1024 * 1024 or len(stderr_bytes) > 1024 * 1024:
+                        raise WorkspaceUnavailableError("Substrate command output exceeds limit; outcome is uncertain")
+                    stdout = stdout_bytes.decode("utf-8", "replace")
+                    stderr = stderr_bytes.decode("utf-8", "replace")
+                    if result["timed_out"]:
                         raise WorkspaceTimeoutError("Substrate command timed out", stdout=stdout, stderr=stderr)
                     return SimpleNamespace(exit_code=result["exit_code"], stdout=stdout, stderr=stderr)
                 await asyncio.sleep(min(.15, max(0, deadline - asyncio.get_running_loop().time())))
