@@ -21,6 +21,9 @@ def control(settings: Settings, provider: str):
 
 
 def backend(settings: Settings, reference):
+    if reference.provider == "substrate":
+        from .substrate_workspace import SubstrateProductComputer
+        return SubstrateProductComputer(settings, reference.id).backend
     if reference.provider == "lambda":
         from .lambda_workspace import LambdaBackend
         return LambdaBackend(settings, ref=reference)
@@ -31,6 +34,9 @@ def backend(settings: Settings, reference):
 
 
 def product_computer(settings: Settings, provider: str, identity: str):
+    if provider == "substrate":
+        from .substrate_workspace import SubstrateProductComputer
+        return SubstrateProductComputer(settings, identity)
     if provider == "lambda":
         from .lambda_workspace import LambdaProductComputer
         return LambdaProductComputer(settings, identity)
