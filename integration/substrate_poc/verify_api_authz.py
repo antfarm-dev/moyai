@@ -16,7 +16,7 @@ def classify(value):
 
 
 def effective(container, read_source):
-    for arg in reversed(container.get('args', [])):
+    for arg in reversed(container.get('command', []) + container.get('args', [])):
         if arg == '--experimental-enable-authz':
             return 'enabled'
         if arg.startswith('--experimental-enable-authz='):
