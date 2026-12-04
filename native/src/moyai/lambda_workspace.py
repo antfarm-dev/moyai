@@ -42,14 +42,18 @@ class WorkspaceProviders(AbstractCapability[RunScope]):
     def __init__(self, settings: Settings, modal: AbstractCapability[RunScope]):
         self.settings, self.modal = settings, modal
         self.lambda_sandbox = LambdaSandbox(settings)
+        from .substrate_workspace import SubstrateSandbox
+        self.substrate = SubstrateSandbox(settings)
         from .kubernetes_workspace import KubernetesSandbox
         self.kubernetes = KubernetesSandbox(settings)
 
     def get_workspace(self, ctx: RunContext[RunScope], *, ref: WorkspaceRef | None) -> WorkspaceBackend | None:
         provider = ref.provider if ref else self.settings.sandbox_provider
-        selected = {"modal": self.modal, "lambda": self.lambda_sandbox, "kubernetes": self.kubernetes}.get(provider)
+        selected = {"modal": self.modal, "lambda": self.lambda_sandbox, "kubernetes": self.kubernetes, "substrate": self.substrate}.get(provider)
         if selected is None:
             raise ValueError("Unsupported workspace provider")
+        if provider == "modal" and callable(selected) and not hasattr(selected, "get_workspace"):
+            selected = self.modal = selected()
         return selected.get_workspace(ctx, ref=ref)
 
 

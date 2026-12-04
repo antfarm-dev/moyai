@@ -539,3 +539,16 @@ def test_invalid_broker_url_is_a_safe_installation_error(install_environment, ur
     with pytest.raises(InstallationError, match="MOYAI_BROKER_URL") as error:
         configuration({**install_environment, "MOYAI_BROKER_URL": url}, None)
     assert url not in str(error.value)
+
+
+def test_substrate_configuration_preserves_provider_without_modal_credentials(install_environment):
+    from moyai.deployment_checks import validate
+    install_environment.pop('MODAL_TOKEN_ID')
+    install_environment.pop('MODAL_TOKEN_SECRET')
+    install_environment.update(SANDBOX_PROVIDER='substrate', SUBSTRATE_BROKER_URL='https://broker.example',
+        SUBSTRATE_CA_FILE='/run/credentials/ca', SUBSTRATE_SESSION_TOKENS_FILE='/run/credentials/sessions',
+        SUBSTRATE_ATESPACE='space', SUBSTRATE_TEMPLATE='guest', SUBSTRATE_ACTOR='moyai')
+    _, values = prepared(install_environment)
+    configured = validate(values)
+    assert configured.sandbox_provider == 'substrate'
+    assert configured.substrate_session_tokens_file == '/run/credentials/sessions'

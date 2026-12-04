@@ -94,7 +94,14 @@ class Settings(KubernetesSandboxConfig):
         default="vm",
         validation_alias=AliasChoices("MOYAI_MODAL_RUNTIME", "MODAL_FUNCTION_RUNTIME"),
     )
-    sandbox_provider: Literal["modal", "lambda", "kubernetes"] = Field(default="modal", validation_alias="SANDBOX_PROVIDER")
+    sandbox_provider: Literal["modal", "lambda", "kubernetes", "substrate"] = Field(default="modal", validation_alias="SANDBOX_PROVIDER")
+    substrate_broker_url: str = Field(default="", validation_alias="SUBSTRATE_BROKER_URL")
+    substrate_token_file: str = Field(default="", validation_alias="SUBSTRATE_TOKEN_FILE")
+    substrate_session_tokens_file: str = Field(default="", validation_alias="SUBSTRATE_SESSION_TOKENS_FILE")
+    substrate_ca_file: str = Field(default="", validation_alias="SUBSTRATE_CA_FILE")
+    substrate_atespace: str = Field(default="", validation_alias="SUBSTRATE_ATESPACE")
+    substrate_template: str = Field(default="", validation_alias="SUBSTRATE_TEMPLATE")
+    substrate_actor: str = Field(default="", validation_alias="SUBSTRATE_ACTOR")
     lambda_region: str = Field(default="us-east-1", validation_alias="LAMBDA_REGION")
     lambda_profile: str = Field(default="", validation_alias="LAMBDA_PROFILE")
     lambda_image: str = Field(default="", validation_alias="LAMBDA_IMAGE")
@@ -311,6 +318,15 @@ class Settings(KubernetesSandboxConfig):
         return value
 
     def validate_worker(self, *, brokered: bool = False) -> None:
+        if self.sandbox_provider == "substrate":
+            from .substrate_control import validate_actor_prefix
+
+            if not all((self.substrate_broker_url, self.substrate_ca_file, self.substrate_atespace, self.substrate_template, self.substrate_actor)) or not (self.substrate_token_file or self.substrate_session_tokens_file):
+                raise ValueError("Substrate broker configuration is incomplete.")
+            validate_actor_prefix(self.substrate_actor)
+            broker = urlsplit(self.substrate_broker_url)
+            if broker.scheme != "https" or not broker.hostname or broker.username or broker.password or broker.path not in ("", "/") or broker.query or broker.fragment:
+                raise ValueError("Substrate broker must use a verified HTTPS origin.")
         if self.sandbox_provider == "kubernetes":
             self.validate_kubernetes()
             if not self.artifact_bucket:
