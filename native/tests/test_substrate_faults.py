@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -61,7 +62,7 @@ async def test_broker_error_after_command_start_is_observed_without_repeating():
     async def guest(actor, path, payload):
         if path == '/command/start':
             raise WorkspaceUnavailableError('Substrate broker returned HTTP 502')
-        return {'state': 'done', 'out': '', 'err': '', 'exit_code': 0}
+        return {'state': 'done', 'out': '', 'err': '', 'exit_code': 0, 'timed_out': False}
     control._guest = AsyncMock(side_effect=guest)
     result = await control.run(SimpleNamespace(uid='uid'), ['true'], env={}, timeout=1)
     assert result.exit_code == 0
@@ -99,3 +100,17 @@ async def test_upload_requires_explicit_publication_confirmation():
         await control.write_file(SimpleNamespace(uid='uid'), 'target', b'data')
     assert [c.args[1] for c in control._guest.await_args_list] == [
         '/file/upload/start', '/file/upload/chunk', '/file/upload/finish']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('result', [
+    {'state': 'done', 'out': '', 'err': '', 'exit_code': True, 'timed_out': False},
+    {'state': 'done', 'out': '', 'err': '', 'exit_code': 0, 'timed_out': 'false'},
+    {'state': 'done', 'out': base64.b64encode(b'x' * (1024 * 1024 + 1)).decode(),
+     'err': '', 'exit_code': 0, 'timed_out': False},
+])
+async def test_command_rejects_invalid_or_oversized_completion(result):
+    control = SubstrateControl('https://broker.example', lambda: 'token', 'space', 'template', 'actor')
+    control._guest = AsyncMock(side_effect=[{'accepted': True}, result])
+    with pytest.raises(WorkspaceUnavailableError):
+        await control.run(SimpleNamespace(uid='uid'), ['true'], env={}, timeout=1)
