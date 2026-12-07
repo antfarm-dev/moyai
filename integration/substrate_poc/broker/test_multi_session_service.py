@@ -2,6 +2,7 @@
 import importlib
 from unittest.mock import AsyncMock
 
+import pytest
 from fastapi.testclient import TestClient
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError
@@ -97,10 +98,15 @@ def test_operator_cannot_delete_shared_resources_before_all_actors_are_cleaned()
     cleanup.assert_awaited_once()
 
 
-def test_cleanup_refuses_success_until_actor_absence_is_confirmed():
+@pytest.mark.parametrize('verification', ['present', 'unavailable'])
+def test_cleanup_refuses_success_until_actor_absence_is_confirmed(verification):
     from policy import MultiActorPolicy
     from service import create_multi_app
+    calls = []
     async def upstream(method, request):
+        calls.append(method)
+        if method == 'GetActor' and verification == 'unavailable':
+            raise GRPCError(Status.UNAVAILABLE)
         ref = request['actor'].get('metadata', request['actor'])
         return {'metadata': {**ref, 'uid': 'uid-' + ref['name']}}
     policy = MultiActorPolicy('space', 'template', {'alice': 'actor-a'}, upstream)
@@ -112,4 +118,5 @@ def test_cleanup_refuses_success_until_actor_absence_is_confirmed():
     assert client.post('/control', headers=headers, json={'method': 'CreateActor', 'request': create}).status_code == 200
     assert client.post('/cleanup', headers=headers, json={}).status_code == 502
     assert client.post('/admin/cleanup', headers={'Authorization': 'Bearer operator'}, json={}).status_code == 409
+    assert calls.count('DeleteActor') == 1
     cleanup.assert_not_awaited()
