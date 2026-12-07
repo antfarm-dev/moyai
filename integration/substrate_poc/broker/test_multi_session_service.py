@@ -2,8 +2,9 @@
 import importlib
 from unittest.mock import AsyncMock
 
-import pytest
 from fastapi.testclient import TestClient
+from grpclib.const import Status
+from grpclib.exceptions import GRPCError
 
 
 def test_guest_routing_is_authorized_for_each_principal():
@@ -29,8 +30,8 @@ def test_guest_routing_is_authorized_for_each_principal():
 
 
 def test_guest_request_rejects_replaced_upstream_actor():
-    from service import create_multi_app
     from policy import MultiActorPolicy
+    from service import create_multi_app
     current = {'uid': 'uid-original'}
     async def upstream(method, request):
         ref = request['actor'].get('metadata', request['actor'])
@@ -47,11 +48,17 @@ def test_guest_request_rejects_replaced_upstream_actor():
 
 
 def test_cleanup_deletes_only_the_authenticated_principals_uid():
-    from service import create_multi_app
     from policy import MultiActorPolicy
+    from service import create_multi_app
     calls = []
+    deleted = False
     async def upstream(method, request):
+        nonlocal deleted
         calls.append((method, request))
+        if method == 'DeleteActor':
+            deleted = True
+        if method == 'GetActor' and deleted:
+            raise GRPCError(Status.NOT_FOUND)
         ref = request['actor'].get('metadata', request['actor'])
         return {'metadata': {**ref, 'uid': 'uid-' + ref['name']}}
     policy = MultiActorPolicy('space', 'template', {'alice': 'actor-a', 'bob': 'actor-b'}, upstream)
@@ -60,13 +67,20 @@ def test_cleanup_deletes_only_the_authenticated_principals_uid():
     create = {'actor': {'metadata': {'atespace': 'space', 'name': 'actor-a'}, 'actor_template': {'atespace': 'space', 'name': 'template'}}}
     assert client.post('/control', headers=headers, json={'method': 'CreateActor', 'request': create}).status_code == 200
     assert client.post('/cleanup', headers=headers, json={}).status_code == 200
-    assert calls[-1] == ('DeleteActor', {'actor': {'atespace': 'space', 'name': 'actor-a'}, 'any_state': True, 'options': {'uid': 'uid-actor-a'}})
+    assert calls[-2] == ('DeleteActor', {'actor': {'atespace': 'space', 'name': 'actor-a'}, 'any_state': True, 'options': {'uid': 'uid-actor-a'}})
+    assert calls[-1] == ('GetActor', {'actor': {'atespace': 'space', 'name': 'actor-a'}})
 
 
 def test_operator_cannot_delete_shared_resources_before_all_actors_are_cleaned():
-    from service import create_multi_app
     from policy import MultiActorPolicy
+    from service import create_multi_app
+    deleted = False
     async def upstream(method, request):
+        nonlocal deleted
+        if method == 'DeleteActor':
+            deleted = True
+        if method == 'GetActor' and deleted:
+            raise GRPCError(Status.NOT_FOUND)
         ref = request['actor'].get('metadata', request['actor'])
         return {'metadata': {**ref, 'uid': 'uid-' + ref['name']}}
     policy = MultiActorPolicy('space', 'template', {'alice': 'actor-a', 'bob': 'actor-b'}, upstream)
@@ -81,3 +95,21 @@ def test_operator_cannot_delete_shared_resources_before_all_actors_are_cleaned()
     assert client.post('/admin/cleanup', headers={'Authorization': 'Bearer token-a'}, json={}).status_code == 401
     assert client.post('/admin/cleanup', headers={'Authorization': 'Bearer operator'}, json={}).status_code == 200
     cleanup.assert_awaited_once()
+
+
+def test_cleanup_refuses_success_until_actor_absence_is_confirmed():
+    from policy import MultiActorPolicy
+    from service import create_multi_app
+    async def upstream(method, request):
+        ref = request['actor'].get('metadata', request['actor'])
+        return {'metadata': {**ref, 'uid': 'uid-' + ref['name']}}
+    policy = MultiActorPolicy('space', 'template', {'alice': 'actor-a'}, upstream)
+    cleanup = AsyncMock()
+    client = TestClient(create_multi_app(policy, AsyncMock(), lambda: {'alice': 'token-a'},
+                         operator_token_loader=lambda: 'operator', cleanup=cleanup))
+    headers = {'Authorization': 'Bearer token-a'}
+    create = {'actor': {'metadata': {'atespace': 'space', 'name': 'actor-a'}, 'actor_template': {'atespace': 'space', 'name': 'template'}}}
+    assert client.post('/control', headers=headers, json={'method': 'CreateActor', 'request': create}).status_code == 200
+    assert client.post('/cleanup', headers=headers, json={}).status_code == 502
+    assert client.post('/admin/cleanup', headers={'Authorization': 'Bearer operator'}, json={}).status_code == 409
+    cleanup.assert_not_awaited()
