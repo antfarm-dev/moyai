@@ -22,7 +22,8 @@ async def test_substrate_default_never_falls_back_to_modal_for_product_restore()
 @pytest.mark.asyncio
 async def test_settlement_warns_when_substrate_cannot_be_checkpointed():
     from unittest.mock import AsyncMock
-    from moyai.answer_settlement import AnswerSettlement, SNAPSHOT_WARNING
+
+    from moyai.answer_settlement import SNAPSHOT_WARNING, AnswerSettlement
     settlement = AnswerSettlement(SimpleNamespace())
     settlement.settle = AsyncMock()
     await settlement.save_computer('turn', {'provider': 'substrate', 'id': 'v1:test'}, product=False)
