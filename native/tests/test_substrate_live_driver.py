@@ -1,8 +1,8 @@
 """The live driver must exercise both positive and negative session controls."""
 import asyncio
 import hashlib
-import json
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
