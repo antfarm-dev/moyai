@@ -30,3 +30,4 @@ def test_missing_inaccessible_or_referenced_value_fails_closed(preflight):
     container = {'env': [{'name': 'ATE_API_EXPERIMENTAL_ENABLE_AUTHZ', 'valueFrom': {'secretKeyRef': {'name': 'x', 'key': 'y'}}}]}
     assert preflight.effective(container, lambda *args: None) == 'unknown'
     assert preflight.effective({'envFrom': [{'secretRef': {'name': 'x'}}]}, lambda *args: None) == 'unknown'
+    assert preflight.effective({}, lambda *args: {}) == 'unknown'
