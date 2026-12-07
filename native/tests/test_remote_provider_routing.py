@@ -55,8 +55,10 @@ async def test_product_computer_uses_chunked_upload_path(tmp_path, monkeypatch):
 def test_substrate_saved_reference_routes_to_backend(tmp_path):
     import json
     from hashlib import sha256
-    from moyai.remote_providers import backend
+
     from pydantic_ai.workspaces import WorkspaceRef
+
+    from moyai.remote_providers import backend
     token = tmp_path / 'token'
     token.write_text('secret')
     mapping = tmp_path / 'mapping'
