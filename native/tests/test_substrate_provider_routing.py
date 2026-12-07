@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic_ai.workspaces import WorkspaceRef
+
 from moyai.lambda_workspace import WorkspaceProviders
 from moyai.settings import Settings
 
