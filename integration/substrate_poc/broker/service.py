@@ -8,9 +8,8 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError
-from pydantic import BaseModel, ConfigDict
-
 from policy import Denied
+from pydantic import BaseModel, ConfigDict
 
 GUEST_PATHS = frozenset({"/command/start", "/command/read", "/command/stop", "/file/read", "/file/write",
                          "/file/upload/start", "/file/upload/chunk", "/file/upload/finish", "/file/upload/abort", "/file/read/chunk"})
@@ -150,7 +149,17 @@ def create_multi_app(control, guest, token_loader, *, operator_token_loader=None
                 if closed:
                     raise HTTPException(status_code=410, detail='test closed')
                 await control.invoke(principal, 'DeleteActor', request)
-                policy.uid = None
+                # Ownership remains unresolved until a fixed-name lookup confirms
+                # absence. A replacement or lost lookup must block shared cleanup.
+                policy.create_uncertain = True
+                try:
+                    await policy.send('GetActor', {'actor': {'atespace': policy.atespace, 'name': policy.actor}})
+                except GRPCError as exc:
+                    if exc.status != Status.NOT_FOUND:
+                        raise
+                else:
+                    raise HTTPException(status_code=502, detail='actor absence not confirmed; reconciliation required')
+                policy.create_uncertain = False
                 return {'deleted': True}
         except Denied:
             raise HTTPException(status_code=403, detail='denied') from None
@@ -175,7 +184,7 @@ def create_multi_app(control, guest, token_loader, *, operator_token_loader=None
             closed = True
             try:
                 await cleanup()
-            except Exception:  # fail closed if shared-resource deletion is uncertain
+            except Exception:  # noqa: BLE001  # fail closed if deletion is uncertain
                 raise HTTPException(status_code=502, detail='cleanup requires reconciliation') from None
             return {'deleted': True}
 
