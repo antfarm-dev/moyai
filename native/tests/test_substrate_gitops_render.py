@@ -1,6 +1,6 @@
 """The bounded test deployment must be generated only with immutable images."""
-import importlib.util
 import hashlib
+import importlib.util
 from pathlib import Path
 
 import pytest
