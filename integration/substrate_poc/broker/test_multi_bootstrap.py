@@ -36,8 +36,14 @@ async def test_prepare_uses_configured_principals_and_tokens(monkeypatch, tmp_pa
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(main, 'load_key', lambda path: (object(), 'public'))
     class Upstream:
-        def __init__(self, *args): pass
+        def __init__(self, *args): self.deleted = False
         async def call(self, method, request):
+            from grpclib.const import Status
+            from grpclib.exceptions import GRPCError
+            if method == 'DeleteActor':
+                self.deleted = True
+            if method == 'GetActor' and self.deleted:
+                raise GRPCError(Status.NOT_FOUND)
             ref = request['actor'].get('metadata', request['actor'])
             return {'metadata': {**ref, 'uid': 'uid-'+ref['name']}}
     class Resources:
