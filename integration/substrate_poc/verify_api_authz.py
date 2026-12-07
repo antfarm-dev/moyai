@@ -10,7 +10,7 @@ def classify(value):
     value = value.lower()
     if value in ('true', '1'):
         return 'enabled'
-    if value in ('false', '0', ''):
+    if value in ('false', '0'):
         return 'disabled'
     return 'unknown'
 
