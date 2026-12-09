@@ -12,13 +12,15 @@ import httpx
 
 
 class GuestClient:
-    def __init__(self, router, target, uid, key, ca_path, *, transport=None):
+    def __init__(self, router, target, uid, key, ca_path, *, client_cert=None, transport=None):
         parsed = urlsplit(router)
         if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
                 or parsed.path not in ("", "/") or parsed.query or parsed.fragment or not ca_path):
             raise ValueError("A verified HTTPS router origin and CA are required")
+        if transport is None and not client_cert:
+            raise ValueError("A router client certificate is required")
         self.router, self.target, self.uid, self.key = router.rstrip("/"), target, uid, key
-        self.ca_path, self.transport = ca_path, transport
+        self.ca_path, self.client_cert, self.transport = ca_path, client_cert, transport
 
     async def __call__(self, path, payload):
         body = json.dumps(payload, separators=(",", ":")).encode()
@@ -29,6 +31,8 @@ class GuestClient:
         headers = {"ate-target-actor": self.target, "X-Actor": self.uid, "X-Time": stamp, "X-Nonce": nonce,
                    "X-Signature": base64.b64encode(self.key.sign(canonical)).decode(), "Content-Type": "application/json"}
         verify = ssl.create_default_context(cafile=self.ca_path) if self.transport is None else True
+        if self.transport is None:
+            verify.load_cert_chain(self.client_cert)
         async with httpx.AsyncClient(verify=verify, transport=self.transport, follow_redirects=False, timeout=65) as client:
             async with client.stream("POST", self.router + path, content=body, headers=headers) as response:
                 if response.status_code != 200:

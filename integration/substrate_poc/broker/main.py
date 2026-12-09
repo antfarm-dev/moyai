@@ -7,12 +7,11 @@ import re
 from pathlib import Path
 
 import uvicorn
-from cryptography.hazmat.primitives import serialization
-
 from bootstrap import TestResources, actor_template
+from cryptography.hazmat.primitives import serialization
 from guest_client import GuestClient
-from policy import ActorPolicy, MultiActorPolicy
-from service import create_app, create_multi_app
+from policy import MultiActorPolicy
+from service import create_multi_app
 from upstream import ClientConfig
 
 
@@ -50,13 +49,22 @@ async def prepare():
     signing_key, public_key = load_key(os.environ["POC_GUEST_SIGNING_KEY_FILE"])
     upstream = ClientConfig(os.environ["POC_SUBSTRATE_API"], os.environ["POC_SUBSTRATE_CA_FILE"],
                             os.environ["POC_SUBSTRATE_TOKEN_FILE"])
-    definition = actor_template(space, "guest", image, public_key, f"s3://ate-snapshots/{space}/",
+    # Substrate 1.0 disables PerTemplateSnapshotLocation by default.
+    use_cluster_snapshot = os.environ.get("POC_USE_CLUSTER_SNAPSHOT_LOCATION", "true")
+    if use_cluster_snapshot not in {"true", "false"}:
+        raise ValueError("POC_USE_CLUSTER_SNAPSHOT_LOCATION must be true or false")
+    snapshot_location = None if use_cluster_snapshot == "true" else f"s3://ate-snapshots/{space}/"
+    definition = actor_template(space, "guest", image, public_key, snapshot_location,
                                 "app.kubernetes.io/part-of", "ax-layer")
-    resources = TestResources(upstream.call, space, "guest", definition)
+    existing_space_uid = os.environ.get("POC_EXISTING_ATESPACE_UID")
+    if not existing_space_uid:
+        raise ValueError("A preprovisioned atespace UID is required")
+    resources = TestResources(upstream.call, space, "guest", definition, existing_space_uid=existing_space_uid)
     await resources.create()
     async def guest(atespace, actor, uid, path, payload):
         return await GuestClient(os.environ["POC_ROUTER_URL"], f"{atespace}/{actor}", uid, signing_key,
-                                 os.environ["POC_SUBSTRATE_CA_FILE"])(path, payload)
+                                 os.environ["POC_SUBSTRATE_CA_FILE"],
+                                 client_cert=os.environ["POC_ROUTER_CLIENT_CERT_FILE"])(path, payload)
 
     async def cleanup():
         await resources.delete()

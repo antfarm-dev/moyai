@@ -25,7 +25,7 @@ class ActorPolicy:
             "CreateActor": {"actor": {"metadata": actor, "actor_template": template}},
         }
         if self.uid:
-            expected["DeleteActor"] = {"actor": actor, "any_state": True, "options": {"uid": self.uid}}
+            expected["DeleteActor"] = {"actor": actor, "options": {"uid": self.uid}}
         if method not in expected or request != expected[method]:
             raise Denied("Operation outside fixed POC scope")
         if method == "CreateActor":

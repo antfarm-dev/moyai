@@ -46,7 +46,7 @@ async def test_delete_revokes_binding_without_permitting_recreation():
     policy = MultiActorPolicy('space', 'template', {'alice': 'actor-a'}, upstream)
     create = {'actor': {'metadata': {'atespace': 'space', 'name': 'actor-a'}, 'actor_template': {'atespace': 'space', 'name': 'template'}}}
     await policy.invoke('alice', 'CreateActor', create)
-    await policy.invoke('alice', 'DeleteActor', {'actor': {'atespace': 'space', 'name': 'actor-a'}, 'any_state': True, 'options': {'uid': 'original'}})
+    await policy.invoke('alice', 'DeleteActor', {'actor': {'atespace': 'space', 'name': 'actor-a'}, 'options': {'uid': 'original'}})
     assert policy.policies['alice'].uid is None
     with pytest.raises(Denied):
         await policy.invoke('alice', 'CreateActor', create)
@@ -64,7 +64,7 @@ async def test_lost_delete_ack_blocks_retry_and_shared_cleanup():
         return {'metadata': {**ref, 'uid': 'original'}}
     policy = MultiActorPolicy('space', 'template', {'alice': 'actor-a'}, upstream)
     create = {'actor': {'metadata': {'atespace': 'space', 'name': 'actor-a'}, 'actor_template': {'atespace': 'space', 'name': 'template'}}}
-    delete = {'actor': {'atespace': 'space', 'name': 'actor-a'}, 'any_state': True, 'options': {'uid': 'original'}}
+    delete = {'actor': {'atespace': 'space', 'name': 'actor-a'}, 'options': {'uid': 'original'}}
     await policy.invoke('alice', 'CreateActor', create)
     with pytest.raises(ConnectionError):
         await policy.invoke('alice', 'DeleteActor', delete)

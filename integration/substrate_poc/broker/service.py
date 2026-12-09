@@ -143,7 +143,7 @@ def create_multi_app(control, guest, token_loader, *, operator_token_loader=None
             raise HTTPException(status_code=403, detail='denied')
         uid = policy.uid
         request = {'actor': {'atespace': policy.atespace, 'name': policy.actor},
-                   'any_state': True, 'options': {'uid': uid}}
+                   'options': {'uid': uid}}
         try:
             async with control_limit, lifecycle_lock:
                 if closed:

@@ -1,11 +1,10 @@
 import unittest
 from unittest.mock import AsyncMock, patch
 
+import ateapi_pb2 as pb
+from bootstrap import TestResources, actor_template
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError
-
-import ateapi_pb2 as pb
-from bootstrap import actor_template, TestResources
 
 
 class BootstrapTests(unittest.TestCase):
@@ -15,15 +14,43 @@ class BootstrapTests(unittest.TestCase):
         request = pb.CreateActorTemplateRequest(actor_template=data)
         self.assertEqual(request.actor_template.metadata.atespace, "poc")
         self.assertEqual(request.actor_template.containers[0].image, image)
-        self.assertEqual(request.actor_template.sandbox_config.sandbox_class, pb.SANDBOX_CLASS_GVISOR)
+        self.assertEqual(pb.DESCRIPTOR.package, "substrate.ateapi.v1")
+        self.assertEqual(request.actor_template.resources.limits.cpu_millicores, 1000)
+        self.assertEqual(request.actor_template.resources.limits.memory_bytes, 2 * 1024**3)
         self.assertEqual(request.actor_template.volumes[0].system_info.data_sources[0].actor_metadata.items[0].path, "uid")
 
     def test_mutable_image_is_rejected(self):
         with self.assertRaises(ValueError):
             actor_template("poc", "guest", "registry/guest:latest", "key", "s3://bucket/poc/", "workload", "poc")
 
+    def test_cluster_snapshot_location_does_not_set_template_override(self):
+        data = actor_template("poc", "guest", "registry/guest@sha256:" + "a" * 64,
+                              "key", None, "workload", "poc")
+        self.assertNotIn("storage_location", data["snapshot_config"])
+
 
 class ResourceLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preprovisioned_space_is_verified_and_never_deleted(self):
+        rpc = AsyncMock(side_effect=[
+            {"metadata": {"name": "poc", "uid": "space-uid"}},
+            {"metadata": {"atespace": "poc", "name": "guest", "uid": "template-uid"}},
+            {},
+        ])
+        resources = TestResources(rpc, "poc", "guest", {}, existing_space_uid="space-uid")
+        await resources.create()
+        await resources.delete()
+        self.assertEqual([c.args[0] for c in rpc.await_args_list],
+                         ["GetAtespace", "CreateActorTemplate", "DeleteActorTemplate"])
+        self.assertEqual(rpc.await_args_list[-1].args[1]["options"]["uid"], "template-uid")
+
+    async def test_replaced_preprovisioned_space_fails_closed(self):
+        rpc = AsyncMock(return_value={"metadata": {"name": "poc", "uid": "replacement"}})
+        resources = TestResources(rpc, "poc", "guest", {}, existing_space_uid="space-uid")
+        with self.assertRaises(ValueError):
+            await resources.create()
+        await resources.delete()
+        self.assertEqual([c.args[0] for c in rpc.await_args_list], ["GetAtespace"])
+
     async def test_retries_definite_template_lock_with_same_uid_then_deletes_space(self):
         rpc = AsyncMock(side_effect=[GRPCError(Status.ABORTED, "locked"), {}, {}])
         resources = TestResources(rpc, "poc", "guest", {})

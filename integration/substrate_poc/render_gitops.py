@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import re
+from uuid import UUID
 
 NAMESPACE = 'moyai-substrate-test'
 
@@ -42,7 +43,7 @@ def render_cleanup(driver_image, secret_name):
             }}}}
 
 
-def render(broker_image, guest_image, atespace, actor_a, actor_b, secret_name, *, driver_image=None):
+def render(broker_image, guest_image, atespace, actor_a, actor_b, secret_name, *, driver_image=None, existing_space_uid=None):
     for image in (broker_image, guest_image, *([driver_image] if driver_image else [])):
         if not re.fullmatch(r'[^\s@]+@sha256:[0-9a-f]{64}', image):
             raise ValueError('Images must use immutable sha256 digest references')
@@ -70,18 +71,27 @@ def render(broker_image, guest_image, atespace, actor_a, actor_b, secret_name, *
         'POC_ROUTER_URL': 'https://atenet-router.ate-system.svc:443',
         'POC_SUBSTRATE_CA_FILE': '/run/servicedns-ca/trust-bundle.pem',
         'POC_SUBSTRATE_TOKEN_FILE': '/run/ate-token/token',
+        'POC_ROUTER_CLIENT_CERT_FILE': '/run/router-identity/credential-bundle.pem',
         'POC_SESSION_CONFIG_FILE': '/run/test-config/sessions.json',
         'POC_OPERATOR_TOKEN_FILE': '/run/test-secrets/operator-token',
         'POC_GUEST_SIGNING_KEY_FILE': '/run/test-secrets/guest-signing.pem',
         'POC_TLS_CERT_FILE': '/run/test-secrets/tls.crt', 'POC_TLS_KEY_FILE': '/run/test-secrets/tls.key',
     }
+    if existing_space_uid is not None:
+        try:
+            if str(UUID(existing_space_uid)) != existing_space_uid:
+                raise ValueError
+        except (ValueError, AttributeError, TypeError):
+            raise ValueError('Existing atespace UID must be a canonical UUID') from None
+        env['POC_EXISTING_ATESPACE_UID'] = existing_space_uid
     session_config = {
         'session-a': {'actor': actor_a, 'token_file': '/run/test-secrets/session-a-token'},
         'session-b': {'actor': actor_b, 'token_file': '/run/test-secrets/session-b-token'},
     }
     documents = [
         {'apiVersion': 'v1', 'kind': 'Namespace', 'metadata': {'name': NAMESPACE,
-            'labels': {'app.kubernetes.io/part-of': 'moyai-substrate-poc', 'istio-injection': 'disabled'}}},
+            'labels': {'app.kubernetes.io/part-of': 'moyai-substrate-poc', 'istio-injection': 'disabled',
+                       'ate.dev/api-access': 'true'}}},
         {'apiVersion': 'v1', 'kind': 'ServiceAccount', 'metadata': metadata('moyai-substrate-test-broker'),
             'automountServiceAccountToken': False},
         {'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': metadata('moyai-substrate-test-config'),
@@ -128,6 +138,7 @@ def render(broker_image, guest_image, atespace, actor_a, actor_b, secret_name, *
                  'env': [{'name': k, 'value': v} for k, v in env.items()],
                  'volumeMounts': [{'name': 'ate-token', 'mountPath': '/run/ate-token', 'readOnly': True},
                      {'name': 'servicedns-ca', 'mountPath': '/run/servicedns-ca', 'readOnly': True},
+                     {'name': 'router-identity', 'mountPath': '/run/router-identity', 'readOnly': True},
                      {'name': 'test-config', 'mountPath': '/run/test-config', 'readOnly': True},
                      {'name': 'test-secrets', 'mountPath': '/run/test-secrets', 'readOnly': True}]}],
              'volumes': [
@@ -136,6 +147,9 @@ def render(broker_image, guest_image, atespace, actor_a, actor_b, secret_name, *
                  {'name': 'servicedns-ca', 'projected': {'sources': [{'clusterTrustBundle': {
                      'signerName': 'servicedns.podcert.ate.dev/identity',
                      'labelSelector': {'matchLabels': {'podcert.ate.dev/canarying': 'live'}}, 'path': 'trust-bundle.pem'}}]}},
+                 {'name': 'router-identity', 'projected': {'sources': [{'podCertificate': {
+                     'signerName': 'podidentity.podcert.ate.dev/identity', 'keyType': 'ECDSAP256',
+                     'credentialBundlePath': 'credential-bundle.pem'}}]}},
                  {'name': 'test-config', 'configMap': {'name': 'moyai-substrate-test-config'}},
                  {'name': 'test-secrets', 'secret': {'secretName': secret_name, 'defaultMode': 288}},
              ]}}}},
@@ -171,9 +185,12 @@ def main():
     for arg in ('broker-image', 'guest-image', 'atespace', 'actor-a', 'actor-b', 'secret-name'):
         parser.add_argument('--' + arg, required=True)
     parser.add_argument('--driver-image', required=True)
+    parser.add_argument('--existing-atespace-uid', required=True,
+                        help='UID of the preprovisioned test atespace')
     args = parser.parse_args()
     print(json.dumps({'apiVersion': 'v1', 'kind': 'List', 'items': render(
-        args.broker_image, args.guest_image, args.atespace, args.actor_a, args.actor_b, args.secret_name, driver_image=args.driver_image)}, indent=2))
+        args.broker_image, args.guest_image, args.atespace, args.actor_a, args.actor_b, args.secret_name,
+        driver_image=args.driver_image, existing_space_uid=args.existing_atespace_uid)}, indent=2))
 
 
 if __name__ == '__main__':

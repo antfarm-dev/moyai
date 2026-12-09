@@ -70,7 +70,7 @@ class BrokerPolicyTests(unittest.IsolatedAsyncioTestCase):
             return True
         policy = ActorPolicy("moyai-poc", "guest", "actor", send, uid="uid-1")
         with self.assertRaises(Denied):
-            await policy.invoke("DeleteActor", {"actor": {"atespace": "moyai-poc", "name": "actor"}, "any_state": True, "options": {"uid": "other"}})
+            await policy.invoke("DeleteActor", {"actor": {"atespace": "moyai-poc", "name": "actor"}, "options": {"uid": "other"}})
 
     async def test_create_binds_uid_for_later_deletion(self):
         async def send(method, request):
@@ -80,7 +80,7 @@ class BrokerPolicyTests(unittest.IsolatedAsyncioTestCase):
         await policy.invoke("CreateActor", {"actor": {"metadata": actor, "actor_template": {"atespace": "moyai-poc", "name": "guest"}}})
         self.assertEqual(policy.uid, "uid-1")
         policy.require_known_creation()
-        await policy.invoke("DeleteActor", {"actor": actor, "any_state": True, "options": {"uid": "uid-1"}})
+        await policy.invoke("DeleteActor", {"actor": actor, "options": {"uid": "uid-1"}})
 
     async def test_create_result_wrong_identity_is_not_bound(self):
         async def send(method, request):

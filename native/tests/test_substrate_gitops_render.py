@@ -25,6 +25,7 @@ def test_render_is_bounded_and_contains_no_secret_values(renderer):
     image = 'registry.example/test@sha256:' + 'a' * 64
     docs = renderer.render(image, image, 'moyai-poc-123456789abc', 'actor-a', 'actor-b', 'test-secrets')
     objects = {(x['kind'], x['metadata']['name']): x for x in docs}
+    assert objects['Namespace', 'moyai-substrate-test']['metadata']['labels']['ate.dev/api-access'] == 'true'
     job = objects['Job', 'moyai-substrate-test-broker']
     pod = job['spec']['template']['spec']
     assert job['spec']['activeDeadlineSeconds'] <= 1800
@@ -42,6 +43,15 @@ def test_driver_egress_is_limited_to_broker(renderer):
     policy = policies['driver-egress']['spec']
     assert policy['podSelector']['matchLabels']['app'] == 'moyai-substrate-test-driver'
     assert any(rule.get('to', [{}])[0].get('podSelector', {}).get('matchLabels', {}).get('app') == 'moyai-substrate-test-broker' for rule in policy['egress'])
+
+
+def test_broker_uses_preprovisioned_atespace_identity(renderer):
+    image = 'registry.example/test@sha256:' + 'a' * 64
+    docs = renderer.render(image, image, 'moyai-poc-123456789abc', 'actor-a', 'actor-b',
+                           'test-secrets', existing_space_uid='11111111-2222-4333-8444-555555555555')
+    job = next(x for x in docs if x['kind'] == 'Job' and x['metadata']['name'] == 'moyai-substrate-test-broker')
+    env = {e['name']: e['value'] for e in job['spec']['template']['spec']['containers'][0]['env']}
+    assert env['POC_EXISTING_ATESPACE_UID'] == '11111111-2222-4333-8444-555555555555'
 
 
 def test_driver_job_has_separate_digest_and_only_session_credentials(renderer):

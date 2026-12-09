@@ -19,9 +19,11 @@ def renderer():
 def test_build_jobs_are_bounded_and_have_no_cluster_credentials(renderer):
     items = renderer.render('10.43.250.50:5000', 'test-123456')
     jobs = [x for x in items if x['kind'] == 'Job']
-    assert len(jobs) == 2
+    assert len(jobs) == 3
     for job in jobs:
         pod = job['spec']['template']['spec']
+        assert pod['nodeSelector']['kubernetes.io/arch'] == 'amd64'
+        assert '--context=dir:///build-context' in pod['containers'][0]['args']
         assert pod['automountServiceAccountToken'] is False
         assert job['spec']['backoffLimit'] == 0
         assert job['spec']['activeDeadlineSeconds'] <= 1800
@@ -68,7 +70,18 @@ def test_materialization_copies_projected_symlinks_as_regular_files(renderer, tm
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.symlink_to(source)
     script = job['spec']['template']['spec']['initContainers'][0]['args'][0]
-    script = script.replace('/projected', str(projected)).replace('/workspace', str(workspace))
+    script = script.replace('/projected', str(projected)).replace('/build-context', str(workspace))
     subprocess.run([sys.executable, '-c', script], check=True)
     assert (workspace / 'Dockerfile').read_text() == config['data']['f0']
     assert not (workspace / 'Dockerfile').is_symlink()
+
+
+def test_broker_and_guest_builds_install_hash_locked_dependencies(renderer):
+    items = renderer.render('10.43.250.50:5000', 'test-123456')
+    for component in ('broker', 'guest'):
+        job = next(x for x in items if x['kind'] == 'Job' and x['metadata']['name'].startswith(f'moyai-{component}-'))
+        projected = next(v['configMap'] for v in job['spec']['template']['spec']['volumes'] if 'configMap' in v)
+        config = next(x for x in items if x['kind'] == 'ConfigMap' and x['metadata']['name'] == projected['name'])
+        files = {item['path']: config['data'][item['key']] for item in projected['items']}
+        assert '--require-hashes' in files['Dockerfile']
+        assert '--hash=sha256:' in files['requirements.lock']

@@ -9,6 +9,8 @@ from google.protobuf.json_format import MessageToDict
 
 import ateapi_pb2 as pb
 
+CONTROL_RPC_PREFIX = f"/{pb.DESCRIPTOR.package}.Control/"
+
 
 class ClientConfig:
     def __init__(self, endpoint, ca_path, token_path):
@@ -32,7 +34,7 @@ class ClientConfig:
         context.set_alpn_protocols(["h2"])
         channel = Channel(self.url.hostname, self.url.port or 443, ssl=context)
         try:
-            result = await UnaryUnaryMethod(channel, "/ateapi.Control/" + method, type(request), response_type)(
+            result = await UnaryUnaryMethod(channel, CONTROL_RPC_PREFIX + method, type(request), response_type)(
                 request, timeout=60, metadata={"authorization": "Bearer " + self.token()},
             )
             return MessageToDict(result, preserving_proto_field_name=True)
