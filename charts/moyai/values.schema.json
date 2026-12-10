@@ -110,6 +110,16 @@
             "passwordKey": {
               "type": "string",
               "pattern": "^[A-Za-z0-9._-]+$"
+            },
+            "maxConnections": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "maxIdleConnections": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
             }
           }
         }

@@ -45,6 +45,9 @@
 {{- if and $path (not (regexMatch "^(/[A-Za-z0-9_-]+)+$" $path)) -}}
 {{- fail "publicUrl must use a canonical path of letters, digits, underscores and hyphens" -}}
 {{- end -}}
+{{- if gt (int .Values.temporal.database.maxIdleConnections) (int .Values.temporal.database.maxConnections) -}}
+{{- fail "temporal.database.maxIdleConnections cannot exceed maxConnections" -}}
+{{- end -}}
 {{- if and .Values.temporal.bundled (not .Values.postgresql.enabled) (not .Values.temporal.database.host) -}}
 {{- fail "bundled Temporal requires bundled PostgreSQL or temporal.database.host" -}}
 {{- end -}}

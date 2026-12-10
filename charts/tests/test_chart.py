@@ -232,3 +232,14 @@ def test_bundled_postgres_and_external_temporal_database_host_cannot_be_combined
 def test_external_temporal_database_requires_verified_tls_ca():
     with pytest.raises(subprocess.CalledProcessError):
         cnpg('--set-string', 'databaseCASecret=')
+
+
+
+def test_temporal_database_pool_limits_are_bounded_and_validated():
+    objects = cnpg('--set', 'temporal.database.maxConnections=5', '--set', 'temporal.database.maxIdleConnections=2')
+    pod = named(objects, 'Deployment', 'test-moyai-temporal')['spec']['template']['spec']
+    env = {e['name']: e.get('value') for e in pod['containers'][0]['env']}
+    assert {k: env[k] for k in ('SQL_MAX_CONNS', 'SQL_MAX_IDLE_CONNS', 'SQL_VIS_MAX_CONNS', 'SQL_VIS_MAX_IDLE_CONNS')} == {
+        'SQL_MAX_CONNS': '5', 'SQL_MAX_IDLE_CONNS': '2', 'SQL_VIS_MAX_CONNS': '5', 'SQL_VIS_MAX_IDLE_CONNS': '2'}
+    with pytest.raises(subprocess.CalledProcessError):
+        cnpg('--set', 'temporal.database.maxConnections=2', '--set', 'temporal.database.maxIdleConnections=3')

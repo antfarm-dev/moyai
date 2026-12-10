@@ -104,6 +104,8 @@ temporal:
     user: temporal
     existingSecret: ""  # Empty uses databaseSecret.
     passwordKey: TEMPORAL_PASSWORD
+    maxConnections: 20
+    maxIdleConnections: 10
   # Temporal service TLS/API key is disabled only for this local bundled server.
   image: temporalio/server:1.32.1@sha256:acecbab5b0b8ae9cf4012b508866ca97feda3709577bf157b537239f40029049
   adminImage: temporalio/admin-tools:1.32.1@sha256:9ef0dc5b063bf4ffd5c1512de72e0e73e225bd2c7006a18ce69bd592a8862a83

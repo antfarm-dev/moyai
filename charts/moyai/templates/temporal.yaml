@@ -87,6 +87,11 @@ spec:
             - name: POSTGRES_PWD
               valueFrom:
                 secretKeyRef: {name: {{ default .Values.databaseSecret .Values.temporal.database.existingSecret | quote }}, key: {{ .Values.temporal.database.passwordKey | quote }}}
+            # Bound each Temporal service's persistence pools; visibility never exceeds 10.
+            - {name: SQL_MAX_CONNS, value: {{ .Values.temporal.database.maxConnections | quote }}}
+            - {name: SQL_MAX_IDLE_CONNS, value: {{ .Values.temporal.database.maxIdleConnections | quote }}}
+            - {name: SQL_VIS_MAX_CONNS, value: {{ min 10 .Values.temporal.database.maxConnections | quote }}}
+            - {name: SQL_VIS_MAX_IDLE_CONNS, value: {{ min 10 .Values.temporal.database.maxConnections .Values.temporal.database.maxIdleConnections | quote }}}
             - {name: DBNAME, value: temporal}
             - {name: VISIBILITY_DBNAME, value: temporal_visibility}
             - {name: BIND_ON_IP, value: "0.0.0.0"}

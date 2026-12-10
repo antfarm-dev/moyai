@@ -111,6 +111,11 @@ resources have `Prune=false,Delete=false`; database reclaim policy is `retain`.
 This matches CNPG **1.30.1**. In-tree Barman is removed in 1.31; move to the Barman
 plugin before that operator upgrade, not as part of this application rollout.
 
+The renderer caps Moyai role pools at four connections and Temporal persistence
+pools at five (two idle) per store/service. With the current single-pod role
+layout this leaves headroom under the cluster's 200-connection limit for
+maintenance and migrations; re-budget before enabling more roles/replicas.
+
 Both Moyai PostgreSQL clients and Temporal verify the CNPG server certificate
 and hostname. Only `pg-ca`'s **ca.crt** is projected into their pods, never ca.key.
 Temporal's schema tool uses `SQL_TLS*` flags/environment; the pinned server's
