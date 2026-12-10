@@ -16,6 +16,7 @@ SOURCE_NAMESPACE = 'antfarm'
 SOURCE_NAME = 'ghcr-pull-secret'
 TARGET_NAMESPACE = 'moyai'
 TARGET_NAME = 'ghcr-pull-secret'
+TARGETS = {'moyai': TARGET_NAME, 'ate-system': 'moyai-ghcr-pull'}
 SOURCE_ANNOTATION = 'moyai.dev/registry-source'
 SOURCE_PATH = f'{SOURCE_NAMESPACE}/{SOURCE_NAME}'
 SECRET_TYPE = 'kubernetes.io/dockerconfigjson'
@@ -46,10 +47,13 @@ def ghcr_config(source):
         raise ValueError('Source Secret does not contain one valid GHCR credential') from None
 
 
-def synchronize(api):
+def synchronize(api, *, target_namespace=TARGET_NAMESPACE):
+    if target_namespace not in TARGETS:
+        raise ValueError('Unapproved registry Secret destination')
+    target_name = TARGETS[target_namespace]
     source = api('GET', SOURCE_NAMESPACE, SOURCE_NAME)
     encoded = ghcr_config(source)
-    target = api('GET', TARGET_NAMESPACE, TARGET_NAME)
+    target = api('GET', target_namespace, target_name)
     metadata = target.get('metadata', {})
     if (target.get('type') != SECRET_TYPE
             or metadata.get('annotations', {}).get(SOURCE_ANNOTATION) != SOURCE_PATH
@@ -57,7 +61,7 @@ def synchronize(api):
         raise ValueError('Target must be the explicitly marked GitOps-owned registry Secret')
     if target.get('data', {}).get('.dockerconfigjson') == encoded:
         return False
-    api('PATCH', TARGET_NAMESPACE, TARGET_NAME, {
+    api('PATCH', target_namespace, target_name, {
         'metadata': {'resourceVersion': metadata['resourceVersion']},
         'data': {'.dockerconfigjson': encoded},
     })
@@ -69,15 +73,24 @@ class NoRedirect(HTTPRedirectHandler):
         raise RuntimeError('Refusing Kubernetes API redirect')
 
 
+class KubernetesHTTPError(RuntimeError):
+    def __init__(self, status):
+        super().__init__(f'Kubernetes HTTP status {status}')
+        self.status = status
+
+
 class KubernetesAPI:
     def __init__(self):
         self.directory = Path('/var/run/kube')
         context = ssl.create_default_context(cafile=str(self.directory / 'ca.crt'))
         self.opener = build_opener(HTTPSHandler(context=context), NoRedirect())
 
-    def __call__(self, method, namespace, name, body=None):
+    def __call__(self, method, namespace, name, body=None, *, resource='secrets'):
         # Fixed endpoint/path inputs: no redirected/external token forwarding.
-        endpoint = f'https://kubernetes.default.svc/api/v1/namespaces/{namespace}/secrets/{name}'
+        if resource not in {'secrets', 'configmaps', 'jobs'}:
+            raise ValueError('Unsupported Kubernetes resource')
+        prefix = 'apis/batch/v1' if resource == 'jobs' else 'api/v1'
+        endpoint = f'https://kubernetes.default.svc/{prefix}/namespaces/{namespace}/{resource}/{name}'
         token = (self.directory / 'token').read_text().strip()
         request = Request(endpoint, method=method, headers={
             'Authorization': f'Bearer {token}', 'Accept': 'application/json',
@@ -91,12 +104,14 @@ class KubernetesAPI:
                 return json.loads(raw)
         except HTTPError as error:
             # Error bodies can echo Secret fields. Never log them or the request.
-            raise RuntimeError(f'Registry Secret synchronization HTTP status {error.code}') from None
+            raise KubernetesHTTPError(error.code) from None
 
 
 def main():
     try:
-        changed = synchronize(KubernetesAPI())
+        api = KubernetesAPI()
+        changes = [synchronize(api, target_namespace=namespace) for namespace in TARGETS]
+        changed = any(changes)
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError):
         # Do not reveal Secret/API/transport response bodies or exception text.
         raise SystemExit('Registry Secret synchronization failed; check source/target existence, type and scoped RBAC') from None

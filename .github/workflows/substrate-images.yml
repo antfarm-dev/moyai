@@ -118,3 +118,41 @@ jobs:
             --mount type=bind,source="$PWD",target=/repo,readonly \
             --entrypoint python3 "$python" -B -c \
             'import runpy; runpy.run_path("/repo/integration/substrate_install/sync_registry_secret.py", run_name="import_check")'
+
+  substrate-bootstrap-tools:
+    if: github.repository == 'antfarm-dev/moyai'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4.4.0
+      - uses: docker/login-action@v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check mounted provisioning modules in the pinned private runtime
+        run: |
+          image=$(python3 -c 'from integration.substrate_install.substrate_bootstrap import APP_IMAGE; print(APP_IMAGE)')
+          python3 - <<'PY'
+          from pathlib import Path
+          from integration.substrate_install.substrate_bootstrap import resources
+          objects = resources()
+          config = next(o for o in objects if o['kind'] == 'ConfigMap' and 'provision_job.py' in o.get('data', {}))
+          job = next(o for o in objects if o['kind'] == 'Job')
+          volume = next(v for v in job['spec']['template']['spec']['volumes'] if v['name'] == 'config')
+          for item in volume['configMap']['items']:
+              path = Path('bootstrap-smoke') / item['path']
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_text(config['data'][item['key']])
+          PY
+          docker run --rm --user 10001:10001 --cap-drop ALL --read-only --network none \
+            --mount type=bind,source="$PWD/bootstrap-smoke",target=/config,readonly \
+            --env PYTHONPATH=/config --entrypoint /app/.venv/bin/python "$image" \
+            -B -m integration.substrate_install.provision_job --help
+          docker run --rm --user 10001:10001 --cap-drop ALL --read-only --network none \
+            --mount type=bind,source="$PWD/bootstrap-smoke",target=/config,readonly \
+            --env PYTHONPATH=/config --entrypoint /app/.venv/bin/python "$image" -B -c \
+            'import base64; from integration.substrate_install.provision import plan; from moyai.substrate_api import SubstrateAPI; from google.protobuf.json_format import ParseDict; from moyai import substrate_ateapi_pb2 as pb; p=plan("moyai-local", "user:system:serviceaccount:moyai:moyai-worker", "registry.example/guest@sha256:"+"a"*64, base64.b64encode(b"p"*32).decode()); ParseDict(p["template"], pb.ActorTemplate()); print("Pinned runtime template/transport imports passed")'

@@ -17,6 +17,7 @@ GUEST_SOURCE = 'ghcr.io/antfarm-dev/moyai-substrate-guest@' + GUEST_DIGEST
 GUEST_TARGET = '10.43.95.1:5000/moyai/guest@' + GUEST_DIGEST
 GUEST_SOURCE_REVISION = '79d43502a7e3232026d8eff93a7868d5528ab8a8'
 PULL_SECRET = 'ghcr-pull-secret'
+BOOTSTRAP_PULL_SECRET = 'moyai-ghcr-pull'
 SYNC_NAME = 'moyai-registry-sync'
 MIRROR_NAME = 'moyai-guest-mirror-' + GUEST_DIGEST.removeprefix('sha256:')[:12]
 
@@ -24,7 +25,9 @@ MIRROR_NAME = 'moyai-guest-mirror-' + GUEST_DIGEST.removeprefix('sha256:')[:12]
 def application_options():
     return {
         'ignoreDifferences': [{'group': '', 'kind': 'Secret', 'name': PULL_SECRET,
-            'namespace': 'moyai', 'jsonPointers': ['/data/.dockerconfigjson']}],
+            'namespace': 'moyai', 'jsonPointers': ['/data/.dockerconfigjson']},
+            {'group': '', 'kind': 'Secret', 'name': BOOTSTRAP_PULL_SECRET,
+             'namespace': 'ate-system', 'jsonPointers': ['/data/.dockerconfigjson']}],
     }
 
 
@@ -68,6 +71,10 @@ def resources():
                    'type': 'kubernetes.io/dockerconfigjson',
                    'data': {'.dockerconfigjson': base64.b64encode(b'{"auths":{}}').decode()}}
     placeholder['metadata']['annotations']['moyai.dev/registry-source'] = 'antfarm/ghcr-pull-secret'
+    bootstrap_placeholder = {'apiVersion': 'v1', 'kind': 'Secret',
+        'metadata': meta(BOOTSTRAP_PULL_SECRET, 'ate-system', retained=True),
+        'type': placeholder['type'], 'data': dict(placeholder['data'])}
+    bootstrap_placeholder['metadata']['annotations']['moyai.dev/registry-source'] = 'antfarm/ghcr-pull-secret'
     sync_pod = {'metadata': {'labels': {'app': SYNC_NAME}}, 'spec': {
         'serviceAccountName': SYNC_NAME, 'automountServiceAccountToken': False,
         'restartPolicy': 'Never', 'securityContext': pod_security,
@@ -87,11 +94,14 @@ def resources():
     target_role = {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'Role',
         'metadata': meta(SYNC_NAME + '-target'), 'rules': [
             {'apiGroups': [''], 'resources': ['secrets'], 'resourceNames': [PULL_SECRET], 'verbs': ['get', 'patch']}]}
+    bootstrap_role = {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'Role',
+        'metadata': meta(SYNC_NAME + '-bootstrap-target', 'ate-system'), 'rules': [
+            {'apiGroups': [''], 'resources': ['secrets'], 'resourceNames': [BOOTSTRAP_PULL_SECRET], 'verbs': ['get', 'patch']}]}
     bindings = [{'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'RoleBinding',
         'metadata': meta(role['metadata']['name'], role['metadata']['namespace']),
         'roleRef': {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'Role', 'name': role['metadata']['name']},
         'subjects': [{'kind': 'ServiceAccount', 'name': SYNC_NAME, 'namespace': 'moyai'}]}
-        for role in (source_role, target_role)]
+        for role in (source_role, target_role, bootstrap_role)]
     sync_network = {'apiVersion': 'networking.k8s.io/v1', 'kind': 'NetworkPolicy',
         'metadata': meta(SYNC_NAME), 'spec': {'podSelector': {'matchLabels': {'app': SYNC_NAME}},
             'policyTypes': ['Ingress', 'Egress'], 'ingress': [], 'egress': [
@@ -135,9 +145,9 @@ def resources():
             'ingress': [{'from': [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'antfarm'}},
                                   'podSelector': {'matchLabels': {'app': 'moyai-guest-mirror'}}}],
                          'ports': [{'protocol': 'TCP', 'port': 5000}]}]}}
-    return [placeholder,
+    return [placeholder, bootstrap_placeholder,
         {'apiVersion': 'v1', 'kind': 'ServiceAccount', 'metadata': meta(SYNC_NAME), 'automountServiceAccountToken': False},
-        source_role, target_role, *bindings,
+        source_role, target_role, bootstrap_role, *bindings,
         {'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': meta(config_name), 'data': {'sync.py': script}},
         {'apiVersion': 'batch/v1', 'kind': 'CronJob', 'metadata': meta(SYNC_NAME), 'spec': {
             'schedule': '*/5 * * * *', 'concurrencyPolicy': 'Forbid', 'startingDeadlineSeconds': 120,

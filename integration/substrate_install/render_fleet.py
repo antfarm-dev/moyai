@@ -6,11 +6,11 @@ import re
 from pathlib import Path
 
 from .cnpg import resources as cnpg_resources
+from .contracts import IMAGE, NAME
 from .private_registry import PULL_SECRET, SYNC_NAME, application_options
 from .private_registry import resources as registry_resources
-
-IMAGE = r'[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}'
-NAME = r'[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?'
+from .substrate_bootstrap import application_options as bootstrap_options
+from .substrate_bootstrap import resources as bootstrap_resources
 
 
 def render(*, revision, image, atespace, atespace_uid, template, model, pull_secret=PULL_SECRET, broker_egress_ip='192.168.2.245'):
@@ -99,17 +99,20 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
                            'syncOptions': ['CreateNamespace=true', 'ServerSideApply=true', 'PruneLast=true', 'RespectIgnoreDifferences=true']},
         }}
     app['spec'].update(application_options())
-    return app, [namespace, *secrets, *cnpg_resources(), *registry_resources(), route, policy]
+    app['spec']['ignoreDifferences'].append(bootstrap_options())
+    return app, [namespace, *secrets, *cnpg_resources(), *registry_resources(), *bootstrap_resources(), route, policy]
 
 
 
 def write_resources(output, resources):
     """Keep shared secret references reusable by prerequisite and full app stages."""
     output = Path(output)
-    groups = {'secrets': [], 'database': [], 'registry-access': [], 'resources': []}
+    groups = {'secrets': [], 'database': [], 'registry-access': [], 'substrate-provisioning': [], 'resources': []}
     for obj in resources:
         kind, name = obj['kind'], obj['metadata']['name']
-        if obj['metadata'].get('labels', {}).get('moyai.dev/registry-access') == 'true':
+        if obj['metadata'].get('labels', {}).get('moyai.dev/substrate-bootstrap') == 'true':
+            group = 'substrate-provisioning'
+        elif obj['metadata'].get('labels', {}).get('moyai.dev/registry-access') == 'true':
             group = 'registry-access'
         elif kind in {'Namespace', 'OnePasswordItem'}:
             group = 'secrets'
@@ -122,7 +125,7 @@ def write_resources(output, resources):
         path = output / group
         path.mkdir(parents=True, exist_ok=True)
         (path / 'resources.json').write_text(json.dumps({'apiVersion': 'v1', 'kind': 'List', 'items': objects}, indent=2) + '\n')
-        bases = '  - ../secrets\n  - ../database\n  - ../registry-access\n' if group == 'resources' else ''
+        bases = '  - ../secrets\n  - ../database\n  - ../registry-access\n  - ../substrate-provisioning\n' if group == 'resources' else ''
         (path / 'kustomization.yaml').write_text('resources:\n' + bases + '  - resources.json\n')
 
 

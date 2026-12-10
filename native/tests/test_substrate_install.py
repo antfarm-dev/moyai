@@ -131,7 +131,7 @@ def test_written_resources_include_shared_gitops_secret_references_once(tmp_path
     assert {obj['kind'] for obj in shared} == {'Namespace', 'OnePasswordItem'}
     full = list(yaml.safe_load_all(subprocess.check_output(
         ['kubectl', 'kustomize', str(tmp_path / 'resources')], text=True)))
-    assert len(full) == 25
+    assert len(full) == 39
     keys = [(obj['kind'], obj['metadata'].get('namespace'), obj['metadata']['name']) for obj in full]
     assert len(keys) == len(set(keys))
     write_resources(tmp_path, resources)

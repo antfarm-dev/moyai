@@ -86,15 +86,17 @@ def test_rbac_is_namespace_and_name_scoped_without_create_list_or_cluster_roles(
     objects = registry.resources()
     assert not any(o['kind'].startswith('Cluster') for o in objects)
     roles = [o for o in objects if o['kind'] == 'Role']
-    assert len(roles) == 2
+    assert len(roles) == 3
     for role in roles:
         rule, = role['rules']
         assert rule['apiGroups'] == [''] and rule['resources'] == ['secrets']
-        assert rule['resourceNames'] == ['ghcr-pull-secret']
+        assert rule['resourceNames'] == (['moyai-ghcr-pull'] if role['metadata']['namespace']=='ate-system' else ['ghcr-pull-secret'])
         assert rule['verbs'] == (['get'] if role['metadata']['namespace'] == 'antfarm' else ['get', 'patch'])
     for binding in (o for o in objects if o['kind'] == 'RoleBinding'):
         assert binding['subjects'] == [{'kind':'ServiceAccount','name':'moyai-registry-sync','namespace':'moyai'}]
-    blank, = [o for o in objects if o['kind'] == 'Secret']
+    blanks = [o for o in objects if o['kind'] == 'Secret']
+    assert len(blanks) == 2
+    blank = next(o for o in blanks if o['metadata']['namespace']=='moyai')
     assert json.loads(base64.b64decode(blank['data']['.dockerconfigjson'])) == {'auths':{}}
     assert blank['metadata']['annotations']['argocd.argoproj.io/sync-options'] == 'Prune=false,Delete=false'
 
@@ -175,7 +177,19 @@ def test_full_application_reuses_pull_secret_and_never_broadens_the_sync_pod_net
     app, objects = render(revision='a' * 40, image='ghcr.io/antfarm-dev/moyai-substrate@sha256:' + 'a' * 64,
                           atespace='moyai-local', atespace_uid='space-uid', template='guest-v1', model='gpt-6.1-sol')
     assert app['spec']['sources'][0]['helm']['valuesObject']['imagePullSecrets'] == [{'name':'ghcr-pull-secret'}]
-    assert app['spec']['ignoreDifferences'] == registry.application_options()['ignoreDifferences']
+    assert app['spec']['ignoreDifferences'][:2] == registry.application_options()['ignoreDifferences']
     assert 'RespectIgnoreDifferences=true' in app['spec']['syncPolicy']['syncOptions']
     policy = next(o for o in objects if o['kind'] == 'NetworkPolicy' and o['metadata']['name'] == 'moyai')
     assert policy['spec']['podSelector'] == {'matchExpressions': [{'key':'app','operator':'NotIn','values':['moyai-registry-sync']}]}
+
+
+
+def test_bootstrap_pull_credential_has_a_separate_named_namespace_destination():
+    from integration.substrate_install.sync_registry_secret import TARGETS
+    assert TARGETS == {'moyai':'ghcr-pull-secret','ate-system':'moyai-ghcr-pull'}
+    api = Mock(side_effect=[secret(),placeholder(),{}])
+    assert sync.synchronize(api,target_namespace='ate-system') is True
+    assert api.call_args.args[:3] == ('PATCH','ate-system','moyai-ghcr-pull')
+    api.reset_mock()
+    with pytest.raises(ValueError): sync.synchronize(api,target_namespace='unapproved')
+    assert api.call_count == 0

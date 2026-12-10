@@ -13,7 +13,7 @@ import re
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError
 
-from .render_fleet import IMAGE, NAME
+from .contracts import IMAGE, NAME
 
 
 def plan(atespace, worker_identity, guest_image, public_key):
@@ -57,7 +57,7 @@ def identity(value, *, name, atespace=None, uid=None):
     return metadata['uid']
 
 
-async def provision(api, desired, *, expected_uid=None):
+async def provision(api, desired, *, expected_uid=None, on_mutation=None, verify_only=False):
     space = desired['atespace']
     created = False
     try:
@@ -65,12 +65,18 @@ async def provision(api, desired, *, expected_uid=None):
     except GRPCError as error:
         if error.status != Status.NOT_FOUND or expected_uid:
             raise
+        if verify_only:
+            raise ValueError('Verification cannot create an atespace')
+        if on_mutation:
+            await on_mutation('CreateAtespace', None)
         result = await api.call('CreateAtespace', {'atespace': {'metadata': {'name': space}}})
         created = True
     uid = identity(result, name=space, uid=expected_uid)
     if not created and not expected_uid:
         raise ValueError('Existing atespace requires an explicit expected UID; refusing adoption')
     if created:
+        if on_mutation:
+            await on_mutation('CreateAtespaceAccessPolicy', uid)
         policy = await api.call('CreateAtespaceAccessPolicy', {
             'atespace': {'name': space}, 'access_policy': desired['policy']})
     else:
@@ -83,12 +89,18 @@ async def provision(api, desired, *, expected_uid=None):
     except GRPCError as error:
         if error.status != Status.NOT_FOUND:
             raise
+        if verify_only:
+            raise ValueError('Previously provisioned template is missing; refusing recreation')
+        if on_mutation:
+            await on_mutation('CreateActorTemplate', uid)
         template = await api.call('CreateActorTemplate', {'actor_template': desired['template']})
     template_uid = identity(template, atespace=space, name=name)
     # UID/name alone is not proof of the intended executable/key/egress definition.
     for field in ('containers', 'worker_selector', 'resources', 'volumes', 'snapshot_config'):
         if template.get(field) != desired['template'][field]:
             raise ValueError('Template definition differs; reconcile manually')
+    if template.get('golden_egress_policy') != desired['template'].get('golden_egress_policy'):
+        raise ValueError('Unexpected template egress policy; reconcile manually')
     return {'atespace': space, 'atespace_uid': uid, 'template': name, 'template_uid': template_uid}
 
 
