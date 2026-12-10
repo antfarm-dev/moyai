@@ -91,3 +91,30 @@ jobs:
         with:
           name: ${{ matrix.name }}-${{ github.sha }}
           path: evidence
+
+  private-registry-tools:
+    if: github.repository == 'antfarm-dev/moyai'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4.4.0
+      - name: Check pinned registry helpers without credentials or network access
+        run: |
+          tool=$(python3 -c 'from integration.substrate_install.private_registry import SKOPEO; print(SKOPEO)')
+          python=$(python3 -c 'from integration.substrate_install.private_registry import PYTHON; print(PYTHON)')
+          docker run --rm --user 65532:65532 --cap-drop ALL --read-only --network none \
+            --tmpfs /work:rw,uid=65532,gid=65532 --entrypoint /bin/sh "$tool" -ec '
+              export HOME=/work XDG_RUNTIME_DIR=/work
+              for bin in skopeo sha256sum cut grep; do command -v "$bin"; done
+              skopeo --version
+              skopeo copy --help | grep -- --preserve-digests
+              skopeo copy --help | grep -- --all
+              skopeo copy --help | grep -- --src-authfile
+              skopeo inspect --help | grep -- --raw
+            '
+          docker run --rm --user 65532:65532 --cap-drop ALL --read-only --network none \
+            --mount type=bind,source="$PWD",target=/repo,readonly \
+            --entrypoint python3 "$python" -B -c \
+            'import runpy; runpy.run_path("/repo/integration/substrate_install/sync_registry_secret.py", run_name="import_check")'

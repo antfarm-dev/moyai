@@ -6,12 +6,14 @@ import re
 from pathlib import Path
 
 from .cnpg import resources as cnpg_resources
+from .private_registry import PULL_SECRET, SYNC_NAME, application_options
+from .private_registry import resources as registry_resources
 
 IMAGE = r'[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}'
 NAME = r'[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?'
 
 
-def render(*, revision, image, atespace, atespace_uid, template, model, pull_secret='', broker_egress_ip='192.168.2.245'):
+def render(*, revision, image, atespace, atespace_uid, template, model, pull_secret=PULL_SECRET, broker_egress_ip='192.168.2.245'):
     if not re.fullmatch(r'[0-9a-f]{40}', revision) or not re.fullmatch(IMAGE, image):
         raise ValueError('Full source revision and digest-pinned application image are required')
     if not all(re.fullmatch(NAME, value) for value in (atespace, template)):
@@ -66,7 +68,8 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
     # Untrusted actors never run here or inherit these rules/credentials.
     policy = {'apiVersion': 'networking.k8s.io/v1', 'kind': 'NetworkPolicy',
         'metadata': {'name': 'moyai', 'namespace': 'moyai'}, 'spec': {
-            'podSelector': {}, 'policyTypes': ['Ingress', 'Egress'],
+            'podSelector': {'matchExpressions': [{'key': 'app', 'operator': 'NotIn', 'values': [SYNC_NAME]}]},
+            'policyTypes': ['Ingress', 'Egress'],
             'ingress': [
                 {'from': [{'podSelector': {}}]},
                 {'from': [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'istio-ingress'}}}],
@@ -93,19 +96,22 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
                 {'repoURL': 'https://github.com/antfarm-dev/cosmo-fleet.git', 'targetRevision': 'main',
                  'path': 'apps/moyai/resources'}],
             'syncPolicy': {'automated': {'prune': True, 'selfHeal': True},
-                           'syncOptions': ['CreateNamespace=true', 'ServerSideApply=true', 'PruneLast=true']},
+                           'syncOptions': ['CreateNamespace=true', 'ServerSideApply=true', 'PruneLast=true', 'RespectIgnoreDifferences=true']},
         }}
-    return app, [namespace, *secrets, *cnpg_resources(), route, policy]
+    app['spec'].update(application_options())
+    return app, [namespace, *secrets, *cnpg_resources(), *registry_resources(), route, policy]
 
 
 
 def write_resources(output, resources):
     """Keep shared secret references reusable by prerequisite and full app stages."""
     output = Path(output)
-    groups = {'secrets': [], 'database': [], 'resources': []}
+    groups = {'secrets': [], 'database': [], 'registry-access': [], 'resources': []}
     for obj in resources:
         kind, name = obj['kind'], obj['metadata']['name']
-        if kind in {'Namespace', 'OnePasswordItem'}:
+        if obj['metadata'].get('labels', {}).get('moyai.dev/registry-access') == 'true':
+            group = 'registry-access'
+        elif kind in {'Namespace', 'OnePasswordItem'}:
             group = 'secrets'
         elif obj['apiVersion'] == 'postgresql.cnpg.io/v1' or name == 'moyai-postgres-management':
             group = 'database'
@@ -116,7 +122,7 @@ def write_resources(output, resources):
         path = output / group
         path.mkdir(parents=True, exist_ok=True)
         (path / 'resources.json').write_text(json.dumps({'apiVersion': 'v1', 'kind': 'List', 'items': objects}, indent=2) + '\n')
-        bases = '  - ../secrets\n  - ../database\n' if group == 'resources' else ''
+        bases = '  - ../secrets\n  - ../database\n  - ../registry-access\n' if group == 'resources' else ''
         (path / 'kustomization.yaml').write_text('resources:\n' + bases + '  - resources.json\n')
 
 
@@ -124,7 +130,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ('revision', 'image', 'atespace', 'atespace-uid', 'template', 'model', 'output'):
         parser.add_argument('--' + arg, required=True)
-    parser.add_argument('--pull-secret', default='')
+    parser.add_argument('--pull-secret', default=PULL_SECRET)
     parser.add_argument('--broker-egress-ip', default='192.168.2.245',
                         help='Current local DNS / Gateway address for the public broker-origin activation check')
     args = vars(parser.parse_args())

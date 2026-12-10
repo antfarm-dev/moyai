@@ -54,11 +54,13 @@ The fork's `Antfarm Substrate installation images` workflow builds linux/amd64:
 It runs the existing application image smoke check and a real signed-guest
 container smoke check **before** pushing each image, and uploads immutable image
 references in `image.json`. A successful build is not a real model/Substrate test.
-Pin digests from those artifacts, not mutable tags. If packages are private,
-provision a read-only GHCR pull Secret in `moyai`; separately establish the
-Substrate worker's ability to pull the guest (or mirror that exact digest into
-its already configured registry). Never assume a pod imagePullSecret configures
-the Substrate worker's guest pull path.
+Pin digests from those artifacts, not mutable tags. Keep GHCR packages private.
+The existing **antfarm/ghcr-pull-secret** can read both private Moyai repositories
+(authenticated manifest reads returned200 with matching digests). The GitOps
+private-registry base reuses it; no new GitHub key or public-package change.
+See the private registry section below. Never assume pod `imagePullSecrets`
+configures Substrate: its current atelet path is anonymous and the guest is
+instead mirrored by digest to the existing network-private internal registry.
 
 ## 2. Operator-managed secrets and storage
 
@@ -71,8 +73,8 @@ resources, not manually maintained Secrets.
 The canonical fleet definition is **apps/moyai/moyai-app.yaml**, discovered by
 `vector-gitops`. It has automatic sync, self-healing and pruning with persistent
 state protection. No individual item applies or repeated Argo UI syncs are needed.
-Its initial Git source is `apps/moyai/database-prerequisites`; this creates the
-real database dependencies without enabling a web route or incomplete workload.
+Its initial Git source is `apps/moyai/infrastructure`; this combines database
+and private-image dependencies without enabling a web route or incomplete workload.
 A later reviewed Git commit replaces the spec in that same file with the full
 rendered Helm/resources definition once all inputs exist. No second Argo owner.
 
@@ -103,11 +105,12 @@ is enabled. The 1Password Temporal item needs exactly matching username/role.
 ### CNPG database dependencies (automatic GitOps reconciliation)
 
 The canonical **moyai-app.yaml** currently targets
-`apps/moyai/database-prerequisites`. Once discovered by the bootstrapped parent,
-Argo automatically manages nine objects: namespace, three item references
+`apps/moyai/infrastructure`. The included database-only base
+`apps/moyai/database-prerequisites` has nine objects: namespace, three item references
 (signing/Temporal/existing backups), the CNPG Cluster, two Temporal Database CRs,
-a ScheduledBackup and the database management NetworkPolicy. It does **not**
-create Moyai/Temporal workloads, the web route or runtime-item reference.
+a ScheduledBackup and the database management NetworkPolicy. Another12 objects
+manage private-image access, for21 initial infrastructure objects total. This
+source does **not** create Moyai/Temporal workloads, web route or runtime/S3 refs.
 Remaining workload inputs are release gates in Git, not manual sync stages.
 Namespace, credential references, Cluster/Databases, backup schedule and retained
 DB policy have explicit prune/delete protection even though the app auto-prunes.
@@ -213,8 +216,9 @@ python -m integration.substrate_install.render_fleet \
   --output /tmp/moyai-fleet
 ```
 
-Optionally pass `--pull-secret <existing-secret-name>`. Review and commit
-`moyai-app.yaml`, `resources/`, `secrets/`, and `database/` under **`apps/moyai` in cosmo-fleet**. The Argo
+The default pod pull Secret is `ghcr-pull-secret`; use `--pull-secret` only to
+select an independently established alternative. Review and commit
+`moyai-app.yaml`, `resources/`, `secrets/`, `database/`, and `registry-access/` under **`apps/moyai` in cosmo-fleet**. The Argo
 application references that exact path and a full Moyai source commit, and uses
 **automatic sync and self-healing** with protected persistent resources. Its route preserves `/moyai` (no rewrite); the chart's
 proxy and generated installation base path handle it. It does not modify the
@@ -298,3 +302,59 @@ This helper performs a one-time operator bootstrap, not ongoing reconciliation.
 The generated non-admin credential needs to be consumed through the 1Password
 operator; never put it or the admin alias credentials in Git. Object storage and
 MinIO configuration still require the application's live acceptance checks.
+
+## Private GHCR access without new credentials
+
+The operator chose to retain private packages and reuse **antfarm/ghcr-pull-secret**
+(the actual name, not github-pull-secret). Read-only authenticated GHCR requests
+verified both approved app/guest manifests. This proves credential permission,
+not Kubernetes or atelet runtime pulls.
+
+The **registry-access/** GitOps base contains:
+
+1. An empty **moyai/ghcr-pull-secret** Docker-config placeholder (no credentials in
+   Git), with prune/delete protection and an explicit source marker.
+2. A small5-minute **moyai-registry-sync** CronJob. Its dedicated SA can GET only
+   the named source in antfarm and GET/PATCH only the named target in moyai. No
+   create/list/watch, cluster roles, account resets or extra secret reads. It
+   filters out other registry entries, handles rotation, patches with a resource
+   version fence, rejects redirects, and logs no response bodies or secret values.
+3. The SAME Moyai Application ignores only **/data/.dockerconfigjson** on that
+   exact target Secret, with **RespectIgnoreDifferences=true**, so reconciliation
+   cannot put the empty placeholder back over synchronized credentials.
+4. A digest-versioned **antfarm/moyai-guest-mirror-...** Job, mounting the existing
+   source Secret without a Kubernetes API token. Pinned public Skopeo copies the
+   complete guest image, preserves digests, and independently hashes the target
+   manifest. An existing differing transport tag or uncertain inspection fails
+   closed. Tags are transport only; consumers use **GUEST_TARGET** in
+   private_registry.py and the fleet images.lock.json.
+5. Scoped API/DNS egress for the credential copier; registry/DNS/public HTTPS
+   egress for only the mirror pod; an additive exact namespace+pod ingress rule
+   on the existing internal registry. No global worker plugin, new public ingress
+   or credentials in the guest template. No dormant ESO CRD/controller dependency.
+
+The initial **infrastructure/** overlay includes database-prerequisites/ plus
+registry-access/ (21 objects). Full resources/ includes the shared bases once
+(25 objects). The sync helper starts on its next5-minute schedule; the empty
+placeholder is NOT readiness evidence. Keep app activation gated until the
+copied credential and mirror Job are verified. The default full renderer uses
+imagePullSecrets=[ghcr-pull-secret]. The app namespace-wide network policy
+explicitly excludes the credential-copy pod, so unioned policies do not broaden
+its API-only egress.
+
+The guest target is **10.43.95.1:5000/moyai/guest@sha256:...** in the existing
+**internal-registry** service, NOT the older manually managed ax-registry. The
+internal registry is HTTP with network access controls and no authentication;
+it is not public, but it is readable by the registry's existing allowed node/
+rehearsal/atelet clients. Do not broaden those clients or claim HTTP provides
+cryptographic transport authentication. GHCR remains authenticated and TLS-verified.
+The guest manifest digest is checked after copying and must be enforced by the
+runtime; no content is substituted/rebuilt. Real atelet pull/runtime integrity
+on that path remains an acceptance gate, not a claim from these offline tests.
+
+The elevated provisioner must use the **internal guest digest** when constructing
+the immutable ActorTemplate, not the private GHCR source reference. Only the
+signing public key enters that template. The app continues to pull privately
+from GHCR; no node registry configuration or atelet DaemonSet change is included.
+Pinned helper images are additionally checked in credential-free, non-root,
+read-only/no-network CI containers; that check does not validate live mirroring.
