@@ -86,6 +86,22 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
     return app, [namespace, *secrets, route, policy]
 
 
+
+def write_resources(output, resources):
+    """Keep shared secret references reusable by prerequisite and full app stages."""
+    output = Path(output)
+    secrets = output / 'secrets'
+    directory = output / 'resources'
+    for path in (secrets, directory):
+        path.mkdir(parents=True, exist_ok=True)
+    references = [obj for obj in resources if obj['kind'] in {'Namespace', 'OnePasswordItem'}]
+    application = [obj for obj in resources if obj['kind'] not in {'Namespace', 'OnePasswordItem'}]
+    for path, objects in ((secrets, references), (directory, application)):
+        (path / 'resources.json').write_text(json.dumps({'apiVersion': 'v1', 'kind': 'List', 'items': objects}, indent=2) + '\n')
+    (secrets / 'kustomization.yaml').write_text('resources:\n  - resources.json\n')
+    (directory / 'kustomization.yaml').write_text('resources:\n  - ../secrets\n  - resources.json\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ('revision', 'image', 'atespace', 'atespace-uid', 'template', 'model', 'output'):
@@ -96,11 +112,8 @@ def main():
     args = vars(parser.parse_args())
     output = Path(args.pop('output'))
     app, resources = render(**args)
-    directory = output / 'resources'
-    directory.mkdir(parents=True, exist_ok=True)
+    write_resources(output, resources)
     (output / 'application.yaml').write_text(json.dumps(app, indent=2) + '\n')
-    (directory / 'resources.json').write_text(json.dumps({'apiVersion': 'v1', 'kind': 'List', 'items': resources}, indent=2) + '\n')
-    (directory / 'kustomization.yaml').write_text('resources:\n  - resources.json\n')
 
 
 if __name__ == '__main__':

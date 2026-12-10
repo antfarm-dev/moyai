@@ -116,3 +116,24 @@ async def test_provision_refuses_policy_changes_and_atespace_replacement():
     with pytest.raises(ValueError, match='identity'):
         await provision(api, desired(), expected_uid='space-uid')
     assert api.call.await_count == 1
+
+
+
+def test_written_resources_include_shared_gitops_secret_references_once(tmp_path):
+    import yaml
+    from integration.substrate_install.render_fleet import write_resources
+    _, resources = render(revision='a' * 40, image=IMAGE, atespace='moyai-local',
+                          atespace_uid='space-uid', template='guest-v1', model='gpt-6.1-sol')
+    write_resources(tmp_path, resources)
+    shared = list(yaml.safe_load_all(subprocess.check_output(
+        ['kubectl', 'kustomize', str(tmp_path / 'secrets')], text=True)))
+    assert len(shared) == 4
+    assert {obj['kind'] for obj in shared} == {'Namespace', 'OnePasswordItem'}
+    full = list(yaml.safe_load_all(subprocess.check_output(
+        ['kubectl', 'kustomize', str(tmp_path / 'resources')], text=True)))
+    assert len(full) == 6
+    keys = [(obj['kind'], obj['metadata'].get('namespace'), obj['metadata']['name']) for obj in full]
+    assert len(keys) == len(set(keys))
+    write_resources(tmp_path, resources)
+    assert list(yaml.safe_load_all(subprocess.check_output(
+        ['kubectl', 'kustomize', str(tmp_path / 'resources')], text=True))) == full

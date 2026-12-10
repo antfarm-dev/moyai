@@ -62,6 +62,19 @@ the Substrate worker's guest pull path.
 
 Create these 1Password items in vault `antfarm.dev`. Their field names become
 Secret data keys. No values belong in Git, generated artifacts or terminal output.
+The cluster's existing Connect operator performs synchronization; a locally
+signed-in `op` CLI is not required. `OnePasswordItem` references are deployment
+resources, not manually maintained Secrets.
+
+For dependency-by-dependency setup, the fleet's `bootstrap-application.yaml`
+registers the same `moyai` Argo Application against `apps/moyai/prerequisites`.
+That manual-sync stage manages only the namespace and signing-item reference.
+It renders from the shared `apps/moyai/secrets` base and excludes the not-yet-ready
+runtime/database items. It deploys no workloads, HTTPRoute or NetworkPolicy and
+does not change the platform router. After the other vault items and Substrate
+are ready, replace the same Argo Application with the rendered full definition;
+`apps/moyai/resources` includes that same secrets base. Do not register a second
+Application owning the references, and do not manually apply individual items.
 
 | Item / Secret | Required keys |
 | --- | --- |
@@ -138,7 +151,7 @@ python -m integration.substrate_install.render_fleet \
 ```
 
 Optionally pass `--pull-secret <existing-secret-name>`. Review and commit
-`application.yaml` and `resources/` under **`apps/moyai` in cosmo-fleet**. The Argo
+`application.yaml`, `resources/`, and `secrets/` under **`apps/moyai` in cosmo-fleet**. The Argo
 application references that exact path and a full Moyai source commit, and has
 **no automated sync**. Its route preserves `/moyai` (no rewrite); the chart's
 proxy and generated installation base path handle it. It does not modify the
