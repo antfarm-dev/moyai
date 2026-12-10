@@ -245,3 +245,48 @@ its maintenance procedure, preserve database/PVC/object store and actor identity
 inventory, and revert the Moyai-only router entry when no traffic remains. Never
 prune persistent state or perform a database downgrade as an image rollback.
 Do not change the existing LiteLLM release as part of a Moyai rollback.
+
+## One-time mc object-storage bootstrap (operator requested)
+
+The operator script **provision_minio.sh** defaults to the existing administrative
+alias **admin**, endpoint **https://s3.antfarm.dev**, a NEW bucket **moyai**, user
+**moyai-app**, and policy **moyai-app-storage**. Requires mc, jq and Python3.
+Run explicitly; it is not executed by editing Git or by the agent:
+
+```sh
+bash integration/substrate_install/provision_minio.sh \
+  "$HOME/.local/share/moyai/minio-bootstrap"
+```
+
+The output directory must not exist, must stay outside Git, and is mode700.
+Credentials/policy/log files are mode600. credentials.json contains accessKey,
+secretKey, bucket and endpoint. Save only its accessKey/secretKey into vault item
+**moyai-s3**; do not print/paste credentials. The operator's mc admin credentials
+are piped through a JSON filter, never logged. App keys are piped to `mc admin
+user add` and are not passed as process arguments or stored in mc's config.
+The verification alias exists only in the script process environment.
+
+It refuses existing buckets/users/policies and never intentionally rotates or
+adopts them. Run once, serially: MinIO IAM create operations are upserts, so the
+preflight checks are NOT an atomic fence against another administrator creating
+the same names concurrently. No broad `s3:*` grant, other-bucket access, object
+delete permission or lifecycle expiry is added. It makes the new bucket private,
+enables versioning and grants Get/Put under moyai/product/, moyai/native/ and
+moyai/substrate/, with prefix-limited listing and explicit receipt deletion denial.
+Client conditional writes, not this policy, prevent overwriting current receipts;
+this is not WORM/object-lock protection against a malicious trusted writer.
+
+Checks use the new app identity: positive read/write control, failed conditional
+overwrite, denied outside-prefix writes and object deletion, plus a real SSE-S3
+request/round-trip matching the CURRENT Substrate receipt writer's AES256 request.
+SSE-S3 requires MinIO KMS. If KMS is unavailable, bucket/user/policy may already
+exist and credentials remain saved; the script exits nonzero and reports that
+storage is **not deployment-ready**. It does not install KMS, disable encryption,
+retry uncertain mutations, delete resources on failure or overwrite an output
+file on rerun. Inspect the private logs and reconcile rather than blindly rerun.
+Two small successful synthetic objects remain in the bucket for review.
+
+This helper performs a one-time operator bootstrap, not ongoing reconciliation.
+The generated non-admin credential needs to be consumed through the 1Password
+operator; never put it or the admin alias credentials in Git. Object storage and
+MinIO configuration still require the application's live acceptance checks.
