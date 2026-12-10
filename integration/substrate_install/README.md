@@ -6,7 +6,8 @@ prefix routes to a separate trusted application pod in namespace `moyai`.
 
 Status: implementation and offline render tests, **not a qualified installation**.
 Do not expose it until the operator prerequisites and live gates below pass.
-Cluster mutation and Argo registration/sync are operator-run.
+Routine deployment is automatically reconciled from Git by Argo CD. Root-controller
+bootstrap and privileged Substrate provisioning remain explicitly reviewed actions.
 
 ## Architecture and boundaries
 
@@ -67,15 +68,21 @@ The cluster's existing Connect operator performs synchronization; a locally
 signed-in `op` CLI is not required. `OnePasswordItem` references are deployment
 resources, not manually maintained Secrets.
 
-For dependency-by-dependency setup, the fleet's `bootstrap-application.yaml`
-registers the same `moyai` Argo Application against `apps/moyai/prerequisites`.
-That manual-sync stage manages only the namespace and signing-item reference.
-It renders from the shared `apps/moyai/secrets` base and excludes the not-yet-ready
-runtime/database items. It deploys no workloads, HTTPRoute or NetworkPolicy and
-does not change the platform router. After the other vault items and Substrate
-are ready, replace the same Argo Application with the rendered full definition;
-`apps/moyai/resources` includes that same secrets base. Do not register a second
-Application owning the references, and do not manually apply individual items.
+The canonical fleet definition is **apps/moyai/moyai-app.yaml**, discovered by
+`vector-gitops`. It has automatic sync, self-healing and pruning with persistent
+state protection. No individual item applies or repeated Argo UI syncs are needed.
+Its initial Git source is `apps/moyai/database-prerequisites`; this creates the
+real database dependencies without enabling a web route or incomplete workload.
+A later reviewed Git commit replaces the spec in that same file with the full
+rendered Helm/resources definition once all inputs exist. No second Argo owner.
+
+The existing parent currently discovers only LiteLLM and is itself not Git-owned.
+The companion fleet patch adds an explicit allowlist for LiteLLM, Moyai and the
+parent's own manifest (not a broad scan of all apps). **After that patch is merged,
+the existing parent configuration needs one bootstrap update** to see the new
+filter. It cannot discover a filter change in a file outside its current filter.
+Afterward both root configuration and the Moyai lifecycle reconcile from Git.
+Do not patch a live parent to the new filter before the new main manifests exist.
 
 | Item / Secret | Required keys |
 | --- | --- |
@@ -92,16 +99,17 @@ maps that directly to `MOYAI_DATABASE_URL`. CNPG's bootstrap application owner i
 `temporal` and `temporal_visibility` Database CRs. No application superuser access
 is enabled. The 1Password Temporal item needs exactly matching username/role.
 
-### CNPG database stage (operator sync, before workloads)
+### CNPG database dependencies (automatic GitOps reconciliation)
 
-After the signing and Temporal items exist in 1Password, register/update the
-**same moyai Argo Application** from `apps/moyai/database-application.yaml`. This
-manual-sync stage targets `apps/moyai/database-prerequisites` and manages nine
-objects: namespace, three item references (signing/Temporal/existing backups),
-the CNPG Cluster, two Temporal Database CRs, a ScheduledBackup and the database
-management NetworkPolicy. It does **not** create Moyai/Temporal workloads, the
-web route, runtime-item reference or platform router changes. The signing-only
-stage remains available; don't register two Applications for these objects.
+The canonical **moyai-app.yaml** currently targets
+`apps/moyai/database-prerequisites`. Once discovered by the bootstrapped parent,
+Argo automatically manages nine objects: namespace, three item references
+(signing/Temporal/existing backups), the CNPG Cluster, two Temporal Database CRs,
+a ScheduledBackup and the database management NetworkPolicy. It does **not**
+create Moyai/Temporal workloads, the web route or runtime-item reference.
+Remaining workload inputs are release gates in Git, not manual sync stages.
+Namespace, credential references, Cluster/Databases, backup schedule and retained
+DB policy have explicit prune/delete protection even though the app auto-prunes.
 
 The Cluster follows current fleet conventions: PostgreSQL `18.6-system-trixie`,
 Longhorn 20 GiB, **one instance (not HA)**, `max_connections=200`, WAL compression,
@@ -182,7 +190,7 @@ existing entries and adds **only**:
 
 `spiffe://cluster.local/ns/moyai/sa/moyai-worker`
 
-Do not replace the allowlist with a wildcard. User syncs that platform change.
+Do not replace the allowlist with a wildcard. That platform change is delivered through its existing GitOps Application after review.
 The generated namespace carries `ate.dev/api-access=true`, matching the API
 NetworkPolicy. Verify pod-certificate signer admission for this service account.
 
@@ -198,14 +206,14 @@ python -m integration.substrate_install.render_fleet \
 ```
 
 Optionally pass `--pull-secret <existing-secret-name>`. Review and commit
-`application.yaml`, `resources/`, `secrets/`, and `database/` under **`apps/moyai` in cosmo-fleet**. The Argo
-application references that exact path and a full Moyai source commit, and has
-**no automated sync**. Its route preserves `/moyai` (no rewrite); the chart's
+`moyai-app.yaml`, `resources/`, `secrets/`, and `database/` under **`apps/moyai` in cosmo-fleet**. The Argo
+application references that exact path and a full Moyai source commit, and uses
+**automatic sync and self-healing** with protected persistent resources. Its route preserves `/moyai` (no rewrite); the chart's
 proxy and generated installation base path handle it. It does not modify the
 existing LiteLLM application. Services/namespace names were checked against the
 fleet on 2026-12-10; recheck before sync.
 
-Before user registration/sync, render Helm with those exact values and verify:
+Before committing the full rollout definition, render Helm with those exact values and verify:
 image pull, available worker capacity, Longhorn capacity, secrets, DB/bootstrap
 keys, MinIO endpoint/policy, service-account identity, API TLS, projected
 certificates, router allowlist, gateway route precedence, and ingress auth.

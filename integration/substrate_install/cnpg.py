@@ -44,11 +44,11 @@ def resources():
                  'ensure': 'present', 'databaseReclaimPolicy': 'retain'}}
         for name in ('temporal', 'temporal_visibility')]
     backup = {'apiVersion': 'postgresql.cnpg.io/v1', 'kind': 'ScheduledBackup',
-        'metadata': metadata('pg-daily-backup'), 'spec': {
+        'metadata': metadata('pg-daily-backup', retained=True), 'spec': {
             'schedule': '0 45 3 * * *', 'backupOwnerReference': 'self',
             'cluster': {'name': 'pg'}, 'method': 'barmanObjectStore', 'immediate': True}}
     network = {'apiVersion': 'networking.k8s.io/v1', 'kind': 'NetworkPolicy',
-        'metadata': metadata('moyai-postgres-management'), 'spec': {
+        'metadata': metadata('moyai-postgres-management', retained=True), 'spec': {
             'podSelector': {'matchLabels': {'cnpg.io/cluster': 'pg'}},
             'policyTypes': ['Ingress', 'Egress'],
             'ingress': [

@@ -16,10 +16,10 @@ IMAGE = 'ghcr.io/antfarm-dev/moyai-substrate@sha256:' + 'a' * 64
 KEY = base64.b64encode(b'p' * 32).decode()
 
 
-def test_fleet_has_longest_prefix_route_manual_sync_and_no_global_credentials():
+def test_fleet_has_longest_prefix_route_automatic_sync_and_no_global_credentials():
     app, resources = render(revision='a' * 40, image=IMAGE, atespace='moyai-local',
                             atespace_uid='space-uid', template='guest-v1', model='gpt-6.1-sol')
-    assert 'automated' not in app['spec']['syncPolicy']
+    assert app['spec']['syncPolicy']['automated'] == {'prune': True, 'selfHeal': True}
     assert app['spec']['sources'][0]['targetRevision'] == 'a' * 40
     values = app['spec']['sources'][0]['helm']['valuesObject']
     assert values['publicUrl'] == 'https://litellm.antfarm.dev/moyai'
@@ -182,3 +182,28 @@ def test_cnpg_backups_and_management_access_are_explicit_and_scoped():
     management = policy['spec']['ingress'][1]
     assert management['from'][0]['namespaceSelector']['matchLabels']['kubernetes.io/metadata.name'] == 'cnpg-system'
     assert management['ports'] == [{'protocol': 'TCP', 'port': 8000}]
+
+
+
+def test_automatic_pruning_preserves_database_namespace_credentials_and_backup_dependencies():
+    _, objects = render(revision='a' * 40, image=IMAGE, atespace='moyai-local',
+                        atespace_uid='space-uid', template='guest-v1', model='gpt-6.1-sol')
+    protected = [o for o in objects if o['kind'] in {'Namespace', 'OnePasswordItem', 'Cluster', 'Database', 'ScheduledBackup'}
+                 or o['metadata']['name'] == 'moyai-postgres-management']
+    assert len(protected) == 10
+    assert all(o['metadata']['annotations']['argocd.argoproj.io/sync-options'] == 'Prune=false,Delete=false' for o in protected)
+
+
+def test_cli_writes_one_canonical_automated_application(tmp_path, monkeypatch):
+    import sys
+
+    import yaml
+    from integration.substrate_install.render_fleet import main
+    monkeypatch.setattr(sys, 'argv', ['render_fleet', '--revision', 'a' * 40, '--image', IMAGE,
+        '--atespace', 'moyai-local', '--atespace-uid', 'space-uid', '--template', 'guest-v1',
+        '--model', 'gpt-6.1-sol', '--output', str(tmp_path)])
+    main()
+    app = yaml.safe_load((tmp_path / 'moyai-app.yaml').read_text())
+    assert app['metadata']['name'] == 'moyai'
+    assert app['spec']['syncPolicy']['automated'] == {'prune': True, 'selfHeal': True}
+    assert not (tmp_path / 'application.yaml').exists()

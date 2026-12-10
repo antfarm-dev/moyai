@@ -1,4 +1,4 @@
-"""Render a manual, digest-pinned Antfarm installation; never contact the cluster."""
+"""Render an automatically reconciled, digest-pinned Antfarm installation; never contact the cluster."""
 import argparse
 import ipaddress
 import json
@@ -46,9 +46,11 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
                              'receiptPrefix': 'moyai/substrate', 'signingSecret': 'moyai-substrate-signing'},
     }
     namespace = {'apiVersion': 'v1', 'kind': 'Namespace', 'metadata': {'name': 'moyai', 'labels': {
-        'ate.dev/api-access': 'true', 'istio-injection': 'disabled'}}}
+        'ate.dev/api-access': 'true', 'istio-injection': 'disabled'},
+        'annotations': {'argocd.argoproj.io/sync-options': 'Prune=false,Delete=false'}}}
     secrets = [{'apiVersion': 'onepassword.com/v1', 'kind': 'OnePasswordItem',
-                'metadata': {'name': name, 'namespace': 'moyai'},
+                'metadata': {'name': name, 'namespace': 'moyai',
+                             'annotations': {'argocd.argoproj.io/sync-options': 'Prune=false,Delete=false'}},
                 'spec': {'itemPath': 'vaults/antfarm.dev/items/' + name}}
                for name in ('moyai-runtime', 'moyai-temporal', 'moyai-substrate-signing', 'moyai-pg-backups')]
     # Reuse the fleet's existing backup identity, with a new Moyai-only prefix.
@@ -90,7 +92,8 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
                  'path': 'charts/moyai', 'helm': {'releaseName': 'moyai', 'valuesObject': values}},
                 {'repoURL': 'https://github.com/antfarm-dev/cosmo-fleet.git', 'targetRevision': 'main',
                  'path': 'apps/moyai/resources'}],
-            'syncPolicy': {'syncOptions': ['CreateNamespace=true']},
+            'syncPolicy': {'automated': {'prune': True, 'selfHeal': True},
+                           'syncOptions': ['CreateNamespace=true', 'ServerSideApply=true', 'PruneLast=true']},
         }}
     return app, [namespace, *secrets, *cnpg_resources(), route, policy]
 
@@ -128,7 +131,7 @@ def main():
     output = Path(args.pop('output'))
     app, resources = render(**args)
     write_resources(output, resources)
-    (output / 'application.yaml').write_text(json.dumps(app, indent=2) + '\n')
+    (output / 'moyai-app.yaml').write_text(json.dumps(app, indent=2) + '\n')
 
 
 if __name__ == '__main__':
