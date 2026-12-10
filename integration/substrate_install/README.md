@@ -108,8 +108,9 @@ The canonical **moyai-app.yaml** currently targets
 `apps/moyai/infrastructure`. The included database-only base
 `apps/moyai/database-prerequisites` has nine objects: namespace, three item references
 (signing/Temporal/existing backups), the CNPG Cluster, two Temporal Database CRs,
-a ScheduledBackup and the database management NetworkPolicy. Another12 objects
-manage private-image access, for21 initial infrastructure objects total. This
+a ScheduledBackup and the database management NetworkPolicy. Another15 objects
+manage private-image access and11 provide isolated Substrate bootstrap, for35
+initial infrastructure objects total. This
 source does **not** create Moyai/Temporal workloads, web route or runtime/S3 refs.
 Remaining workload inputs are release gates in Git, not manual sync stages.
 Namespace, credential references, Cluster/Databases, backup schedule and retained
@@ -171,9 +172,57 @@ for the public broker-origin activation probe. That LAN address matched local DN
 on 2026-12-10; recheck pod DNS and gateway routing, and override
 `--broker-egress-ip` if it changes. No general LAN/public egress is granted. Add reviewed explicit egress if enabling other integrations later.
 
-## 3. Provision Substrate separately (operator only)
+## 3. Isolated Substrate provisioning through GitOps
 
-Generate the Ed25519 private key through the secret-management workflow. Extract
+The **substrate-provisioning/** base in infrastructure/ is the default path.
+It runs a one-shot Job in **ate-system** as the existing
+**substrate-bootstrap-owner**, NEVER as moyai-worker. It uses a pinned, already
+smoke-tested private runtime with reviewed ConfigMap modules; no network package
+installation, binary download or global authorization-policy rewrite is needed.
+
+It waits for the exact guest mirror Job to complete and for the signing item.
+The bootstrap identity has new Kubernetes grants only to GET the named signing
+Secret, GET the named mirror Job and GET/PATCH one public receipt ConfigMap.
+No new cluster roles, broad Secret reads or worker privilege escalation.
+Private signing material stays in memory; only its derived public key enters the
+template. Both API transports verify TLS; projected tokens have their respective
+Kubernetes/Substrate audiences, and the Substrate token subject is checked.
+
+Before EACH creation RPC the Job CAS-patches a persistent public intent into
+**ate-system/moyai-substrate-state**. Job retries are disabled. A lost acknowledgement
+or interrupted attempt leaves phase=pending and blocks automatic retries/adoption.
+Success records phase=complete with atespace/template UIDs. Reruns of a completed
+generation only verify identity/definition, never recreate missing resources.
+Signing-key/image changes fail as a different generation requiring explicit review.
+Argo retains the receipt and ignores only its state.json data field, so self-heal
+cannot reset the intent. A differing receipt UID/resourceVersion stops writes.
+
+The created policy has ONLY **user:system:serviceaccount:moyai:moyai-worker** as
+explicit editor. Global/system/bootstrap administrators retain inherited access
+under the operator-approved exclusive-atespace model. Template uses the internal
+verified guest digest, projected actor UID, signed guest/wakeup probe, gvisor-large,
+1CPU/2GiB and no golden egress policy. No Actor creation/deletion is performed.
+A completed receipt proves resource identities, not real guest or web readiness.
+
+After operator-reviewed bootstrap delivery, inspect ONLY public state:
+
+```sh
+kubectl --context fleet -n ate-system get configmap moyai-substrate-state \
+  -o jsonpath='{.data.state\.json}' | jq
+```
+
+Confirm phase=complete and save result.atespace_uid/template/template_uid for the
+full release review. If pending, inspect the actual server identities before any
+recovery. **Never erase/reset the receipt or delete/recreate the atespace.** The
+pure renderer `substrate_bootstrap.resources(recovery_uid="<verified UID>")`
+produces an explicit reviewed recovery Job with a new recipe name. It requires
+the recorded plan/known UID to match and does not overwrite a differing policy.
+If policy creation was interrupted and no policy exists, reconcile that exact
+partial state separately; recovery is not an automatic repair loop.
+
+### Manual plan/creation helper (operator escape hatch, not the normal flow)
+
+Do not run it concurrently with the GitOps Job. Generate the Ed25519 private key through the secret-management workflow. Extract
 its raw 32-byte public key as base64 without printing the private key. From an
 approved environment with the pinned dependencies, render a nonsecret plan:
 
@@ -218,7 +267,8 @@ python -m integration.substrate_install.render_fleet \
 
 The default pod pull Secret is `ghcr-pull-secret`; use `--pull-secret` only to
 select an independently established alternative. Review and commit
-`moyai-app.yaml`, `resources/`, `secrets/`, `database/`, and `registry-access/` under **`apps/moyai` in cosmo-fleet**. The Argo
+`moyai-app.yaml`, `resources/`, `secrets/`, `database/`, `registry-access/`, and
+`substrate-provisioning/` under **`apps/moyai` in cosmo-fleet**. The Argo
 application references that exact path and a full Moyai source commit, and uses
 **automatic sync and self-healing** with protected persistent resources. Its route preserves `/moyai` (no rewrite); the chart's
 proxy and generated installation base path handle it. It does not modify the
@@ -312,15 +362,16 @@ not Kubernetes or atelet runtime pulls.
 
 The **registry-access/** GitOps base contains:
 
-1. An empty **moyai/ghcr-pull-secret** Docker-config placeholder (no credentials in
+1. Empty **moyai/ghcr-pull-secret** and **ate-system/moyai-ghcr-pull** Docker-config placeholders (no credentials in
    Git), with prune/delete protection and an explicit source marker.
 2. A small5-minute **moyai-registry-sync** CronJob. Its dedicated SA can GET only
-   the named source in antfarm and GET/PATCH only the named target in moyai. No
+   the named source in antfarm and GET/PATCH only the two named targets in moyai
+   and ate-system. No
    create/list/watch, cluster roles, account resets or extra secret reads. It
    filters out other registry entries, handles rotation, patches with a resource
    version fence, rejects redirects, and logs no response bodies or secret values.
 3. The SAME Moyai Application ignores only **/data/.dockerconfigjson** on that
-   exact target Secret, with **RespectIgnoreDifferences=true**, so reconciliation
+   two exact target Secrets, with **RespectIgnoreDifferences=true**, so reconciliation
    cannot put the empty placeholder back over synchronized credentials.
 4. A digest-versioned **antfarm/moyai-guest-mirror-...** Job, mounting the existing
    source Secret without a Kubernetes API token. Pinned public Skopeo copies the
@@ -333,9 +384,8 @@ The **registry-access/** GitOps base contains:
    on the existing internal registry. No global worker plugin, new public ingress
    or credentials in the guest template. No dormant ESO CRD/controller dependency.
 
-The initial **infrastructure/** overlay includes database-prerequisites/ plus
-registry-access/ (21 objects). Full resources/ includes the shared bases once
-(25 objects). The sync helper starts on its next5-minute schedule; the empty
+The initial **infrastructure/** overlay includes database-prerequisites/, registry-access/ and substrate-provisioning/ (35 objects).
+Full resources/ includes all shared bases once (39 objects). The sync helper starts on its next5-minute schedule; the empty
 placeholder is NOT readiness evidence. Keep app activation gated until the
 copied credential and mirror Job are verified. The default full renderer uses
 imagePullSecrets=[ghcr-pull-secret]. The app namespace-wide network policy
