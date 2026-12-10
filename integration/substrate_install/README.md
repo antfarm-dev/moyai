@@ -87,7 +87,10 @@ Use a dedicated scoped LiteLLM key, not the master key, authorized for the chose
 Responses-capable model. `gpt-6.1-sol` is present in fleet config, but key access,
 streaming and tool calls must be verified; model listing alone is insufficient.
 The generated network policy allows only local services, DNS, Substrate, LiteLLM
-and MinIO. Add reviewed explicit egress if enabling other integrations later.
+and MinIO, plus the Istio gateway namespace and exactly `192.168.2.245/32:443`
+for the public broker-origin activation probe. That LAN address matched local DNS
+on 2026-12-10; recheck pod DNS and gateway routing, and override
+`--broker-egress-ip` if it changes. No general LAN/public egress is granted. Add reviewed explicit egress if enabling other integrations later.
 
 ## 3. Provision Substrate separately (operator only)
 

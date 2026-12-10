@@ -1,5 +1,6 @@
 """Render a manual, digest-pinned Antfarm installation; never contact the cluster."""
 import argparse
+import ipaddress
 import json
 import re
 from pathlib import Path
@@ -8,7 +9,7 @@ IMAGE = r'[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}'
 NAME = r'[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?'
 
 
-def render(*, revision, image, atespace, atespace_uid, template, model, pull_secret=''):
+def render(*, revision, image, atespace, atespace_uid, template, model, pull_secret='', broker_egress_ip='192.168.2.245'):
     if not re.fullmatch(r'[0-9a-f]{40}', revision) or not re.fullmatch(IMAGE, image):
         raise ValueError('Full source revision and digest-pinned application image are required')
     if not all(re.fullmatch(NAME, value) for value in (atespace, template)):
@@ -17,6 +18,9 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
         raise ValueError('Confirmed atespace UID and Responses-capable model are required')
     if pull_secret and not re.fullmatch(NAME, pull_secret):
         raise ValueError('Invalid image-pull Secret name')
+    gateway = ipaddress.IPv4Address(broker_egress_ip)
+    if gateway.is_unspecified or gateway.is_multicast or gateway.is_loopback or gateway.is_link_local:
+        raise ValueError('An explicit reachable broker gateway IPv4 address is required')
     repository, digest = image.split('@')
     values = {
         'image': {'repository': repository, 'digest': digest},
@@ -63,8 +67,12 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
                  'ports': [{'port': 53, 'protocol': p} for p in ('UDP', 'TCP')]},
                 *[{'to': [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': namespace}}}],
                    'ports': [{'port': port, 'protocol': 'TCP'} for port in ports]}
-                  for namespace, ports in [('ate-system', [443, 8443]), ('litellm', [4000]), ('minio', [9000])]]],
+                  for namespace, ports in [('ate-system', [443, 8443]), ('litellm', [4000]), ('minio', [9000]), ('istio-ingress', [443, 8443])]]],
         }}
+    # Activation verifies the real public broker owner before enabling admission.
+    # Allow only its observed LAN gateway /32 on TLS, not the whole LAN.
+    policy['spec']['egress'].append({'to': [{'ipBlock': {'cidr': str(gateway) + '/32'}}],
+                                      'ports': [{'port': 443, 'protocol': 'TCP'}]})
     app = {'apiVersion': 'argoproj.io/v1alpha1', 'kind': 'Application',
         'metadata': {'name': 'moyai', 'namespace': 'argocd'}, 'spec': {
             'project': 'default', 'destination': {'server': 'https://kubernetes.default.svc', 'namespace': 'moyai'},
@@ -83,6 +91,8 @@ def main():
     for arg in ('revision', 'image', 'atespace', 'atespace-uid', 'template', 'model', 'output'):
         parser.add_argument('--' + arg, required=True)
     parser.add_argument('--pull-secret', default='')
+    parser.add_argument('--broker-egress-ip', default='192.168.2.245',
+                        help='Current local DNS / Gateway address for the public broker-origin activation check')
     args = vars(parser.parse_args())
     output = Path(args.pop('output'))
     app, resources = render(**args)

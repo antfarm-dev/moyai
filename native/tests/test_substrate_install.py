@@ -29,6 +29,9 @@ def test_fleet_has_longest_prefix_route_manual_sync_and_no_global_credentials():
     assert route['spec']['rules'][0]['matches'][0]['path']['value'] == '/moyai'
     assert route['spec']['rules'][0]['backendRefs'][0] == {'name': 'moyai-moyai', 'port': 8080}
     assert resources[0]['metadata']['labels']['ate.dev/api-access'] == 'true'
+    network = next(r for r in resources if r['kind'] == 'NetworkPolicy')
+    assert network['spec']['egress'][-1] == {'to': [{'ipBlock': {'cidr': '192.168.2.245/32'}}],
+        'ports': [{'port': 443, 'protocol': 'TCP'}]}
 
 
 def test_rendered_values_pass_helm_and_match_worker_identity(tmp_path):
@@ -45,7 +48,7 @@ def test_rendered_values_pass_helm_and_match_worker_identity(tmp_path):
 
 
 @pytest.mark.parametrize('override', [{'revision': 'main'}, {'image': IMAGE.split('@')[0] + ':latest'},
-    {'atespace_uid': ''}, {'template': '../unsafe'}, {'pull_secret': 'invalid/secret'}])
+    {'atespace_uid': ''}, {'template': '../unsafe'}, {'pull_secret': 'invalid/secret'}, {'broker_egress_ip': '192.168.2.0/24'}])
 def test_fleet_renderer_rejects_unpinned_or_invalid_inputs(override):
     args = {'revision': 'a' * 40, 'image': IMAGE, 'atespace': 'moyai-local',
             'atespace_uid': 'space-uid', 'template': 'guest-v1', 'model': 'gpt-6.1-sol'}
