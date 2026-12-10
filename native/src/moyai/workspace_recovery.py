@@ -243,7 +243,7 @@ async def prepare_workspace(runtime: Runtime, prepared: PreparedTurn) -> Prepare
                 # immutable event/object remain; a new task gets no old actions.
                 session.snapshot = None
         return prepared
-    if reference.get("provider") not in {"modal", "lambda", "kubernetes"}:
+    if reference.get("provider") not in {"modal", "lambda", "kubernetes", "substrate"}:
         return prepared
     async with computer_timing(runtime.database, prepared.scope, "reuse", preparation=True) as timing:
         return await _prepare_workspace(runtime, prepared, reference, timing)
@@ -256,8 +256,8 @@ async def _prepare_workspace(
     await database.authorize_scope(scope)
     async with database.sessions.begin() as db:
         session, turn = await locked_scope(database, db, scope, status="running")
-        if json.loads(session.workspace or "null") != reference:
-            raise PermissionError("The computer changed before preparation.")
+        if json.loads(session.workspace or "null") != reference or session.workspace_scope != scope.workspace_key:
+            raise PermissionError("The computer or its authority changed before preparation.")
         from .maintenance_workspace import maintenance_workspace
 
         held = maintenance_workspace(session.snapshot)
@@ -272,7 +272,17 @@ async def _prepare_workspace(
             raise preparation_blocked(code)
         preparation, revision = turn.preparation, session.revision
     async with asyncio.timeout(30):
-        if reference["provider"] in {"lambda", "kubernetes"}:
+        if reference["provider"] == "substrate":
+            from pydantic_ai.workspaces import WorkspaceRef
+
+            from .remote_providers import backend
+
+            # Attach only: missing/replaced/uncertain actors must never enter
+            # the snapshot-restoration path or silently allocate a new actor.
+            workspace = backend(runtime.settings, WorkspaceRef(**reference), scope=scope)
+            await workspace.working_dir()
+            alive = True
+        elif reference["provider"] in {"lambda", "kubernetes"}:
             from pydantic_ai.workspaces import WorkspaceUnavailableError
 
             from .remote_providers import control as provider_control

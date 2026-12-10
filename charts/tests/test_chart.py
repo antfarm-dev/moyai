@@ -11,7 +11,7 @@ CHART = ROOT / 'charts/moyai'
 
 
 def render(example='bundled', release='test', *settings):
-    result = subprocess.run(['helm', 'template', release, str(CHART), '-f', str(CHART / f'ci/{example}.yaml'),
+    result = subprocess.run(['helm', 'template', release, str(CHART), '--kube-version', '1.36.0', '-f', str(CHART / f'ci/{example}.yaml'),
                              *settings], capture_output=True, text=True, check=True)
     return [obj for obj in yaml.safe_load_all(result.stdout) if obj]
 
@@ -127,3 +127,49 @@ def test_default_does_not_expose_a_separate_listener():
 def test_unsafe_or_incompatible_broker_chart_urls_are_rejected(url):
     with pytest.raises(subprocess.CalledProcessError):
         render('bundled', 'test', '--set-string', 'brokerUrl=' + url)
+
+
+def substrate(*settings):
+    return render('bundled', 'test', '--set', 'substrateSandbox.enabled=true',
+                  '--set-string', 'substrateSandbox.atespace=moyai-local',
+                  '--set-string', 'substrateSandbox.atespaceUid=space-uid',
+                  '--set-string', 'substrateSandbox.template=guest-v1',
+                  '--set-string', 'substrateSandbox.signingSecret=moyai-substrate-signing', *settings)
+
+
+def test_substrate_credentials_are_mounted_only_in_worker_and_initialization():
+    objects = substrate()
+    pod = named(objects, 'Deployment', 'test-moyai')['spec']['template']['spec']
+    assert pod['automountServiceAccountToken'] is False
+    privileged = {'substrate-token', 'substrate-ca', 'substrate-router-identity', 'substrate-signing'}
+    for container in pod['containers'] + pod['initContainers']:
+        mounts = {m['name'] for m in container.get('volumeMounts', [])}
+        assert mounts & privileged == (privileged if container['name'] in {'worker', 'initialize'} else set())
+    volumes = {v['name']: v for v in pod['volumes']}
+    projected = volumes['substrate-token']['projected']['sources'][0]['serviceAccountToken']
+    assert projected['audience'] == 'api.ate-system.svc'
+    assert projected['expirationSeconds'] == 3600
+    assert volumes['substrate-signing']['secret']['secretName'] == 'moyai-substrate-signing'
+    config = named(objects, 'ConfigMap', 'test-moyai-config')['data']
+    assert config['SANDBOX_PROVIDER'] == 'substrate'
+    assert config['SUBSTRATE_TRANSPORT'] == 'direct'
+    assert config['SUBSTRATE_WORKER_IDENTITY'] == 'user:system:serviceaccount:default:test-moyai'
+    assert config['SUBSTRATE_ATESPACE_UID'] == 'space-uid'
+    assert config['SUBSTRATE_RECEIPT_PREFIX'] == 'moyai/substrate'
+    assert not [o for o in objects if o['kind'] in {'Role', 'ClusterRole', 'RoleBinding', 'ClusterRoleBinding'}]
+
+
+@pytest.mark.parametrize('setting', [
+    'substrateSandbox.atespace=', 'substrateSandbox.atespaceUid=', 'substrateSandbox.template=',
+    'substrateSandbox.signingSecret=', 'substrateSandbox.apiUrl=http://api.example',
+    'substrateSandbox.routerUrl=https://user:password@router.example',
+    'application.mode=externalFleets', 'kubernetesSandbox.enabled=true',
+])
+def test_incomplete_or_ambiguous_substrate_chart_configuration_is_rejected(setting):
+    with pytest.raises(subprocess.CalledProcessError):
+        substrate('--set-string', setting)
+
+
+def test_substrate_provider_cannot_be_selected_without_managed_credentials():
+    with pytest.raises(subprocess.CalledProcessError):
+        render('bundled', 'test', '--set-string', 'config.SANDBOX_PROVIDER=substrate')

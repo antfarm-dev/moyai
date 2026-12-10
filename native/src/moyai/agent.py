@@ -376,7 +376,7 @@ def make_agent(
     if workspace is None:
         from .lambda_workspace import WorkspaceProviders
         workspace = WorkspaceProviders(
-            settings, ModalSandbox(
+            settings, lambda: ModalSandbox(
                 image=workspace_image(), app_name=settings.modal_app, working_dir="/workspace",
                 sandbox_timeout=settings.computer_lifetime, idle_timeout=settings.computer_idle_timeout,
             ),

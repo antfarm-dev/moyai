@@ -63,7 +63,7 @@ async def _keep_computer_alive(runtime: Runtime, scope: RunScope, span: Span) ->
                 # On-demand acquisition may happen later in this same turn.
                 span.set_attribute("moyai.keepalive.result", "no_computer")
                 return Keepalive(True, delay)
-            if session.workspace_scope != scope.workspace_key or reference.get("provider") not in {"modal", "lambda", "kubernetes"}:
+            if session.workspace_scope != scope.workspace_key or reference.get("provider") not in {"modal", "lambda", "kubernetes", "substrate"}:
                 span.set_attribute("moyai.keepalive.result", "scope_changed")
                 return Keepalive(False)
             span.set_attribute("pydantic_ai.workspace.id", reference["id"])
@@ -74,6 +74,17 @@ async def _keep_computer_alive(runtime: Runtime, scope: RunScope, span: Span) ->
 
     try:
         async with asyncio.timeout(15):
+            if reference["provider"] == "substrate":
+                from pydantic_ai.workspaces import WorkspaceRef
+
+                from .remote_providers import backend
+
+                workspace = backend(runtime.settings, WorkspaceRef(**reference), scope=scope)
+                result = await workspace.run(["/bin/true"], timeout=10)
+                if result.exit_code != 0:
+                    raise WorkspaceUnavailableError("Substrate keepalive failed")
+                span.set_attribute("moyai.keepalive.result", "refreshed")
+                return Keepalive(True, delay)
             if reference["provider"] in {"lambda", "kubernetes"}:
                 from .remote_providers import control as provider_control
 

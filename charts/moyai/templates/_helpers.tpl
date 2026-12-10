@@ -35,3 +35,12 @@ securityContext:
 {{- define "moyai.sandboxNamespace" -}}
 {{- default (printf "%s-sandboxes" (include "moyai.name" .)) .Values.kubernetesSandbox.namespace -}}
 {{- end -}}
+
+{{- define "moyai.substrateMounts" -}}
+{{- if .Values.substrateSandbox.enabled }}
+- {name: substrate-token, mountPath: /run/moyai-substrate/token, readOnly: true}
+- {name: substrate-ca, mountPath: /run/moyai-substrate/ca, readOnly: true}
+- {name: substrate-router-identity, mountPath: /run/moyai-substrate/router, readOnly: true}
+- {name: substrate-signing, mountPath: /run/moyai-substrate/signing, readOnly: true}
+{{- end }}
+{{- end -}}

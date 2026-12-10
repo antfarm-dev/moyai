@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .contracts import RunScope
     from .settings import Settings
 
 REMOTE_PROVIDERS = frozenset({"lambda", "kubernetes"})
@@ -20,7 +21,10 @@ def control(settings: Settings, provider: str):
     raise ValueError("Unsupported remote workspace provider")
 
 
-def backend(settings: Settings, reference):
+def backend(settings: Settings, reference, *, scope: RunScope | None = None):
+    if reference.provider == "substrate":
+        from .substrate_workspace import SubstrateProductComputer
+        return SubstrateProductComputer(settings, reference.id, scope=scope).backend
     if reference.provider == "lambda":
         from .lambda_workspace import LambdaBackend
         return LambdaBackend(settings, ref=reference)
@@ -30,7 +34,12 @@ def backend(settings: Settings, reference):
     raise ValueError("Unsupported remote workspace provider")
 
 
-def product_computer(settings: Settings, provider: str, identity: str):
+def product_computer(settings: Settings, provider: str, identity: str, *, scope: RunScope | None = None):
+    if provider == "substrate":
+        from .substrate_workspace import SubstrateProductComputer
+        if scope is not None:
+            return SubstrateProductComputer(settings, identity, scope=scope)
+        return SubstrateProductComputer(settings, identity)
     if provider == "lambda":
         from .lambda_workspace import LambdaProductComputer
         return LambdaProductComputer(settings, identity)

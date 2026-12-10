@@ -1,0 +1,106 @@
+"""Offline fleet rendering and create-only operator provisioning contracts."""
+import base64
+import copy
+import json
+import subprocess
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+from grpclib.const import Status
+from grpclib.exceptions import GRPCError
+from integration.substrate_install.provision import plan, provision
+from integration.substrate_install.render_fleet import render
+
+IMAGE = 'ghcr.io/antfarm-dev/moyai-substrate@sha256:' + 'a' * 64
+KEY = base64.b64encode(b'p' * 32).decode()
+
+
+def test_fleet_has_longest_prefix_route_manual_sync_and_no_global_credentials():
+    app, resources = render(revision='a' * 40, image=IMAGE, atespace='moyai-local',
+                            atespace_uid='space-uid', template='guest-v1', model='gpt-6.1-sol')
+    assert 'automated' not in app['spec']['syncPolicy']
+    assert app['spec']['sources'][0]['targetRevision'] == 'a' * 40
+    values = app['spec']['sources'][0]['helm']['valuesObject']
+    assert values['publicUrl'] == 'https://litellm.antfarm.dev/moyai'
+    assert values['serviceAccount']['name'] == 'moyai-worker'
+    assert 'LITELLM_API_KEY' not in values['config']
+    route = next(r for r in resources if r['kind'] == 'HTTPRoute')
+    assert route['spec']['rules'][0]['matches'][0]['path']['value'] == '/moyai'
+    assert route['spec']['rules'][0]['backendRefs'][0] == {'name': 'moyai-moyai', 'port': 8080}
+    assert resources[0]['metadata']['labels']['ate.dev/api-access'] == 'true'
+
+
+def test_rendered_values_pass_helm_and_match_worker_identity(tmp_path):
+    app, _ = render(revision='a' * 40, image=IMAGE, atespace='moyai-local',
+                     atespace_uid='space-uid', template='guest-v1', model='gpt-6.1-sol')
+    values = tmp_path / 'values.json'
+    values.write_text(json.dumps(app['spec']['sources'][0]['helm']['valuesObject']))
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(['helm', 'template', 'moyai', str(root / 'charts/moyai'),
+                             '--namespace', 'moyai', '--kube-version', '1.36.0', '-f', str(values)],
+                            check=True, capture_output=True, text=True)
+    assert 'user:system:serviceaccount:moyai:moyai-worker' in result.stdout
+    assert 'SUBSTRATE_ATESPACE_UID: "space-uid"' in result.stdout
+
+
+@pytest.mark.parametrize('override', [{'revision': 'main'}, {'image': IMAGE.split('@')[0] + ':latest'},
+    {'atespace_uid': ''}, {'template': '../unsafe'}, {'pull_secret': 'invalid/secret'}])
+def test_fleet_renderer_rejects_unpinned_or_invalid_inputs(override):
+    args = {'revision': 'a' * 40, 'image': IMAGE, 'atespace': 'moyai-local',
+            'atespace_uid': 'space-uid', 'template': 'guest-v1', 'model': 'gpt-6.1-sol'}
+    with pytest.raises(ValueError):
+        render(**(args | override))
+
+
+def test_template_is_versioned_by_signing_key_and_image_without_private_credentials():
+    a = plan('moyai-local', 'user:system:serviceaccount:moyai:moyai-worker', IMAGE, KEY)
+    b = plan('moyai-local', 'user:system:serviceaccount:moyai:moyai-worker', IMAGE.replace('a' * 64, 'b' * 64), KEY)
+    c = plan('moyai-local', 'user:system:serviceaccount:moyai:moyai-worker', IMAGE, base64.b64encode(b'q' * 32).decode())
+    assert len({x['template']['metadata']['name'] for x in (a, b, c)}) == 3
+    assert a['policy']['bindings'] == [{'role': 'editor', 'members': ['user:system:serviceaccount:moyai:moyai-worker']}]
+    assert a['template']['containers'][0]['env'] == [{'name': 'MOYAI_GUEST_PUBLIC_KEY', 'value': KEY}]
+    assert '10.0.0.0/8' in a['template']['golden_egress_policy']['rules'][0]['to']['except']
+
+
+def desired():
+    return plan('moyai-local', 'user:system:serviceaccount:moyai:moyai-worker', IMAGE, KEY)
+
+
+async def test_provision_refuses_adoption_of_existing_space_without_uid():
+    api = AsyncMock()
+    api.call.return_value = {'metadata': {'name': 'moyai-local', 'uid': 'space-uid'}}
+    with pytest.raises(ValueError, match='refusing adoption'):
+        await provision(api, desired())
+    assert api.call.await_count == 1
+
+
+async def test_provision_verifies_existing_policy_and_template_without_mutations():
+    plan = desired()
+    template = copy.deepcopy(plan['template'])
+    template['metadata']['uid'] = 'template-uid'
+    api = AsyncMock()
+    api.call.side_effect = [{'metadata': {'name': 'moyai-local', 'uid': 'space-uid'}}, plan['policy'], template]
+    result = await provision(api, plan, expected_uid='space-uid')
+    assert result['atespace_uid'] == 'space-uid'
+    assert all(call.args[0].startswith('Get') for call in api.call.await_args_list)
+
+
+async def test_provision_does_not_retry_lost_create_ack_or_delete_resources():
+    api = AsyncMock()
+    api.call.side_effect = [GRPCError(Status.NOT_FOUND), TimeoutError()]
+    with pytest.raises(TimeoutError):
+        await provision(api, desired())
+    assert [c.args[0] for c in api.call.await_args_list] == ['GetAtespace', 'CreateAtespace']
+
+
+async def test_provision_refuses_policy_changes_and_atespace_replacement():
+    api = AsyncMock()
+    api.call.side_effect = [{'metadata': {'name': 'moyai-local', 'uid': 'space-uid'}}, {'bindings': []}]
+    with pytest.raises(ValueError, match='policy differs'):
+        await provision(api, desired(), expected_uid='space-uid')
+    api.call.reset_mock()
+    api.call.side_effect = [{'metadata': {'name': 'moyai-local', 'uid': 'new-uid'}}]
+    with pytest.raises(ValueError, match='identity'):
+        await provision(api, desired(), expected_uid='space-uid')
+    assert api.call.await_count == 1

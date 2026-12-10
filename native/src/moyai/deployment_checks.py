@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import cast
 
 import httpx
@@ -56,6 +58,22 @@ def settings(values: Mapping[str, str]) -> Settings:
         artifact_secret_access_key=SecretStr(values.get("OBJECT_STORAGE_SECRET_ACCESS_KEY", "")),
         artifact_session_token=SecretStr(values.get("OBJECT_STORAGE_SESSION_TOKEN", "")),
         sandbox_provider=values.get("SANDBOX_PROVIDER", "modal"),
+        substrate_atespace_uid=values.get("SUBSTRATE_ATESPACE_UID", ""),
+        substrate_worker_identity=values.get("SUBSTRATE_WORKER_IDENTITY", ""),
+        substrate_transport=values.get("SUBSTRATE_TRANSPORT", "broker"),
+        substrate_api_url=values.get("SUBSTRATE_API_URL", ""),
+        substrate_router_url=values.get("SUBSTRATE_ROUTER_URL", ""),
+        substrate_router_cert_file=values.get("SUBSTRATE_ROUTER_CERT_FILE", ""),
+        substrate_signing_key_file=values.get("SUBSTRATE_SIGNING_KEY_FILE", ""),
+        substrate_receipt_prefix=values.get("SUBSTRATE_RECEIPT_PREFIX", "moyai"),
+        substrate_broker_url=values.get("SUBSTRATE_BROKER_URL", ""),
+        substrate_token_file=values.get("SUBSTRATE_TOKEN_FILE", ""),
+        substrate_session_tokens_file=values.get("SUBSTRATE_SESSION_TOKENS_FILE", ""),
+        substrate_ca_file=values.get("SUBSTRATE_CA_FILE", ""),
+        substrate_atespace=values.get("SUBSTRATE_ATESPACE", ""),
+        substrate_template=values.get("SUBSTRATE_TEMPLATE", ""),
+        substrate_actor=values.get("SUBSTRATE_ACTOR", ""),
+
         **kubernetes_environment(values),
         modal_runtime=values.get("MOYAI_MODAL_RUNTIME", "vm"),
         lambda_region=values.get("LAMBDA_REGION", "us-east-1"),
@@ -68,6 +86,51 @@ def settings(values: Mapping[str, str]) -> Settings:
         lambda_egress_connector=values.get("LAMBDA_EGRESS_CONNECTOR", ""),
         lambda_checkpoint_timeout=values.get("SNAPSHOT_TIMEOUT_SECONDS", "900"),
     ))
+
+
+async def check_substrate(configured: Settings) -> None:
+    if getattr(configured, "substrate_transport", "broker") == "direct":
+        import base64
+
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        from .substrate_api import SubstrateAPI
+        from .substrate_exclusive_api import ExclusiveSubstrateAPI
+        raw = SubstrateAPI(configured.substrate_api_url, configured.substrate_ca_file, configured.substrate_token_file,
+                           expected_subject=configured.substrate_worker_identity.removeprefix("user:"))
+        api = ExclusiveSubstrateAPI(raw, configured.substrate_atespace, configured.substrate_worker_identity,
+                                    atespace_uid=configured.substrate_atespace_uid)
+        result = await api.call("GetActorTemplate", {"actor_template": {"atespace": configured.substrate_atespace, "name": configured.substrate_template}})
+        metadata = result.get("metadata", {})
+        if (metadata.get("atespace") != configured.substrate_atespace or metadata.get("name") != configured.substrate_template
+                or not isinstance(metadata.get("uid"), str) or not metadata["uid"]):
+            raise InstallationError("Substrate template identity is invalid.")
+        key = serialization.load_pem_private_key(Path(configured.substrate_signing_key_file).read_bytes(), password=None)
+        if not isinstance(key, Ed25519PrivateKey):
+            raise InstallationError("Substrate signing key must be Ed25519.")
+        public = base64.b64encode(key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
+        containers = [c for c in result.get("containers", []) if c.get("name") == "workspace"]
+        keys = [e.get("value") for c in containers for e in c.get("env", []) if e.get("name") == "MOYAI_GUEST_PUBLIC_KEY"]
+        if len(containers) != 1 or keys != [public]:
+            raise InstallationError("Substrate template signing key does not match the worker.")
+        return
+    from .substrate_control import SubstrateControl
+    actor = configured.substrate_actor
+    token_path = configured.substrate_token_file
+    if configured.substrate_session_tokens_file:
+        try:
+            mapping = json.loads(Path(configured.substrate_session_tokens_file).read_text())
+            if not isinstance(mapping, dict) or not mapping:
+                raise ValueError
+            actor, token_path = next(iter(mapping.items()))
+            if not isinstance(actor, str) or not isinstance(token_path, str) or not actor or not token_path:
+                raise ValueError
+        except (OSError, ValueError, TypeError):
+            raise InstallationError("Substrate session credentials are unavailable.") from None
+    await SubstrateControl(configured.substrate_broker_url, lambda: Path(token_path).read_text().strip(),
+        configured.substrate_atespace, configured.substrate_template, actor,
+        verify=configured.substrate_ca_file).check()
 
 
 async def temporal(values: Mapping[str, str]) -> Client:
@@ -130,7 +193,12 @@ async def check(values: Mapping[str, str], *, providers: bool = True) -> dict[st
                     ):
                         raise InstallationError("The selected model is not available to the supplied key.")
                 report[component] = "model_listed"
-                if configured.sandbox_provider == "kubernetes":
+                if configured.sandbox_provider == "substrate":
+                    component = "substrate"
+                    await check_substrate(configured)
+                    report[component] = ("direct_template_verified" if configured.substrate_transport == "direct"
+                                         else "broker_template_verified")
+                elif configured.sandbox_provider == "kubernetes":
                     from .kubernetes_control import KubernetesControl
                     component = "kubernetes"
                     await KubernetesControl(configured).check()

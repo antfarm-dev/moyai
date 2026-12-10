@@ -74,6 +74,9 @@ spec:
           command: [/app/.venv/bin/python, -m, moyai.deployment, {{ . }}]
           {{- include "moyai.env" $ | nindent 10 }}
           {{- include "moyai.mounts" $ | nindent 10 }}
+          {{- if eq . "initialize" }}
+          {{- include "moyai.substrateMounts" $ | nindent 12 }}
+          {{- end }}
           {{- include "moyai.security" $ | nindent 10 }}
           resources: {{ $.Values.resources | toJson }}
         {{- end }}
@@ -85,6 +88,9 @@ spec:
           command: [/app/.venv/bin/python, -m, moyai.kubernetes_runtime, {{ $role }}]
           {{- include "moyai.env" $ | nindent 10 }}
           {{- include "moyai.mounts" $ | nindent 10 }}
+          {{- if eq $role "worker" }}
+          {{- include "moyai.substrateMounts" $ | nindent 12 }}
+          {{- end }}
           {{- include "moyai.security" $ | nindent 10 }}
           ports: [{name: {{ $role }}, containerPort: {{ $port }}}]
           startupProbe:
@@ -135,6 +141,37 @@ spec:
               - configMap:
                   name: kube-root-ca.crt
                   items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}
+        {{- if .Values.substrateSandbox.enabled }}
+        - name: substrate-token
+          projected:
+            defaultMode: 292
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.substrateSandbox.tokenAudience | quote }}
+                  expirationSeconds: 3600
+                  path: token
+        - name: substrate-ca
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels: {podcert.ate.dev/canarying: live}
+                  path: trust-bundle.pem
+        - name: substrate-router-identity
+          projected:
+            defaultMode: 292
+            sources:
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  keyType: ECDSAP256
+                  credentialBundlePath: credential-bundle.pem
+        - name: substrate-signing
+          secret:
+            secretName: {{ .Values.substrateSandbox.signingSecret | quote }}
+            defaultMode: 292
+            items: [{key: signing-key.pem, path: signing-key.pem}]
         {{- end }}
         - name: state
           persistentVolumeClaim:

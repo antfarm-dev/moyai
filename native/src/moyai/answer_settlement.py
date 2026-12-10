@@ -91,6 +91,8 @@ class ProviderSnapshots:
         self.database = database
 
     async def capture(self, reference: WorkspaceRef, *, require_live: bool) -> str:
+        if reference.provider == "substrate":
+            raise ValueError("Substrate checkpoint is not supported")
         if reference.provider in {"lambda", "kubernetes"}:
             from .remote_providers import control as provider_control
             vm = await provider_control(self.database.settings, reference.provider).get(reference.id)
@@ -110,6 +112,9 @@ class AnswerSettlement:
             await self.settle(turn_id)
             return
         ref = TypeAdapter(WorkspaceRef).validate_python(reference)
+        if ref.provider == "substrate":
+            await self.settle(turn_id, warning=SNAPSHOT_WARNING)
+            return
         if ref.provider not in {"modal", "lambda", "kubernetes"}:
             # Local workspaces are used only by deterministic supplementary tests.
             await self.settle(turn_id)

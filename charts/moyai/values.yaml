@@ -99,3 +99,17 @@ temporal:
   resources:
     requests: {cpu: 500m, memory: 512Mi}
     limits: {memory: 2Gi}
+# Trusted-worker Substrate provider. Provision atespace, exclusive policy and
+# versioned signed-guest template separately; Helm never gets a global token.
+substrateSandbox:
+  enabled: false
+  apiUrl: https://api.ate-system.svc
+  routerUrl: https://atenet-router.ate-system.svc
+  tokenAudience: api.ate-system.svc
+  atespace: ""
+  atespaceUid: ""
+  template: ""
+  actorPrefix: moyai
+  receiptPrefix: ""
+  # Existing Secret with an Ed25519 PKCS8 signing-key.pem. Public key only in guest.
+  signingSecret: ""

@@ -175,3 +175,14 @@ and keys. It still requires the normal deployment restart/activation check. Use
 an image built from the same revision as this chart; older images ignore the new
 setting. Docker installs can also set `MOYAI_BROKER_URL` in `.env` and route only
 broker paths through their externally managed authenticated proxy.
+
+## Agent Substrate (experimental trusted-worker provider)
+
+`substrateSandbox.enabled` installs a direct provider instead of Modal, Lambda
+or the native Kubernetes-job provider. It requires an independently provisioned
+exclusive atespace, its pinned UID, a versioned signed-guest template, and an
+existing `signing-key.pem` Secret. Only the worker and initialization preflight
+mount its projected API token, CA, pod certificate and signing key. Do not put a
+global provisioning token in the application. External fleets are not supported
+by this chart option. See [the Antfarm installation guide](../../integration/substrate_install/README.md)
+for provisioning, router access, exact image digests and required live gates.
