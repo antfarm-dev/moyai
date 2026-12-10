@@ -18,9 +18,16 @@ application:
 # Existing Secret: provider credentials, storage bucket/region, gateway/model,
 # and optionally Cloudflare settings. Never put secrets in Helm values.
 runtimeSecret: moyai-runtime
+# Optional separate Secret with accessKey/secretKey; avoids duplicating S3 keys
+# in runtimeSecret. Empty preserves existing runtimeSecret credential behavior.
+objectStorageSecret: ""
 # Existing Secret containing MOYAI_DATABASE_URL. Bundled PostgreSQL additionally
 # needs POSTGRES_PASSWORD, MOYAI_DB_PASSWORD and TEMPORAL_PASSWORD.
 databaseSecret: moyai-database
+# CNPG's generated <cluster>-app Secret supplies a URI under key "uri".
+databaseSecretKey: MOYAI_DATABASE_URL
+# Existing CA Secret; mount only ca.crt and verify the database hostname.
+databaseCASecret: ""
 # For a UI already restricted by private networking, set
 # config.CLOUDFLARE_ACCESS_UI_MODE: private-network (requires the matching app release).
 # Keep both Access audiences and broker credentials; the broker remains JWT-protected.
@@ -93,9 +100,32 @@ temporal:
   address: ""
   namespace: moyai
   tls: true
-  # Bundled Temporal uses the bundled PostgreSQL; external TLS/API key is disabled.
+  # Temporal can run here while persistence is managed by CNPG/external PostgreSQL.
+  database:
+    host: ""  # Empty uses this chart's bundled PostgreSQL.
+    port: 5432
+    user: temporal
+    existingSecret: ""  # Empty uses databaseSecret.
+    passwordKey: TEMPORAL_PASSWORD
+    maxConnections: 20
+    maxIdleConnections: 10
+  # Temporal service TLS/API key is disabled only for this local bundled server.
   image: temporalio/server:1.32.1@sha256:acecbab5b0b8ae9cf4012b508866ca97feda3709577bf157b537239f40029049
   adminImage: temporalio/admin-tools:1.32.1@sha256:9ef0dc5b063bf4ffd5c1512de72e0e73e225bd2c7006a18ce69bd592a8862a83
   resources:
     requests: {cpu: 500m, memory: 512Mi}
     limits: {memory: 2Gi}
+# Trusted-worker Substrate provider. Provision atespace, exclusive policy and
+# versioned signed-guest template separately; Helm never gets a global token.
+substrateSandbox:
+  enabled: false
+  apiUrl: https://api.ate-system.svc
+  routerUrl: https://atenet-router.ate-system.svc
+  tokenAudience: api.ate-system.svc
+  atespace: ""
+  atespaceUid: ""
+  template: ""
+  actorPrefix: moyai
+  receiptPrefix: ""
+  # Existing Secret with an Ed25519 PKCS8 signing-key.pem. Public key only in guest.
+  signingSecret: ""

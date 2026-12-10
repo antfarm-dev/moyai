@@ -17,6 +17,8 @@ dependencies = [
     "fastapi>=0.115,<1",
     "uvicorn[standard]>=0.34,<1",
     "httpx>=0.28,<1",
+    "grpclib>=0.4.9,<0.5",
+    "protobuf>=6.33.6,<7",
     "httpx2>=2.13.1,<3",
     "slack-sdk>=3.45,<4",
     "aiohttp>=3.14,<4",
@@ -108,3 +110,7 @@ extend-immutable-calls = ["fastapi.Depends"]
 include = ["src"]
 extraPaths = [".."]
 typeCheckingMode = "standard"
+
+[tool.ruff.lint.per-file-ignores]
+# protoc imports register dependency descriptors as a side effect; preserve its output.
+"src/moyai/substrate_ateapi_pb2.py" = ["F401", "I001", "UP009"]

@@ -87,6 +87,41 @@
         "namespace": {
           "type": "string",
           "minLength": 1
+        },
+        "database": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "user": {
+              "type": "string",
+              "minLength": 1
+            },
+            "existingSecret": {
+              "type": "string"
+            },
+            "passwordKey": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]+$"
+            },
+            "maxConnections": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "maxIdleConnections": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            }
+          }
         }
       }
     },
@@ -167,6 +202,60 @@
           }
         }
       }
+    },
+    "substrateSandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "apiUrl": {
+          "type": "string",
+          "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$"
+        },
+        "routerUrl": {
+          "type": "string",
+          "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$"
+        },
+        "atespace": {
+          "type": "string",
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+        },
+        "template": {
+          "type": "string",
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+        },
+        "actorPrefix": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]{0,36}[a-z0-9])?$"
+        },
+        "signingSecret": {
+          "type": "string",
+          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        },
+        "receiptPrefix": {
+          "type": "string",
+          "pattern": "^$|^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$"
+        },
+        "atespaceUid": {
+          "type": "string"
+        },
+        "tokenAudience": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "databaseSecretKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+$"
+    },
+    "databaseCASecret": {
+      "type": "string"
+    },
+    "objectStorageSecret": {
+      "type": "string"
     }
   },
   "required": [

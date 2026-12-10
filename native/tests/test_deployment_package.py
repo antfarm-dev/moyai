@@ -539,3 +539,34 @@ def test_invalid_broker_url_is_a_safe_installation_error(install_environment, ur
     with pytest.raises(InstallationError, match="MOYAI_BROKER_URL") as error:
         configuration({**install_environment, "MOYAI_BROKER_URL": url}, None)
     assert url not in str(error.value)
+
+
+def test_substrate_configuration_preserves_provider_without_modal_credentials(install_environment):
+    from moyai.deployment_checks import validate
+    install_environment.pop('MODAL_TOKEN_ID')
+    install_environment.pop('MODAL_TOKEN_SECRET')
+    install_environment.update(SANDBOX_PROVIDER='substrate', SUBSTRATE_BROKER_URL='https://broker.example',
+        SUBSTRATE_CA_FILE='/run/credentials/ca', SUBSTRATE_SESSION_TOKENS_FILE='/run/credentials/sessions',
+        SUBSTRATE_ATESPACE='space', SUBSTRATE_TEMPLATE='guest', SUBSTRATE_ACTOR='moyai')
+    _, values = prepared(install_environment)
+    configured = validate(values)
+    assert configured.sandbox_provider == 'substrate'
+    assert configured.substrate_session_tokens_file == '/run/credentials/sessions'
+
+
+def test_direct_substrate_configuration_survives_installation_preflight(install_environment):
+    from moyai.deployment_checks import validate
+    install_environment.pop('MODAL_TOKEN_ID')
+    install_environment.pop('MODAL_TOKEN_SECRET')
+    install_environment.update(SANDBOX_PROVIDER='substrate', SUBSTRATE_TRANSPORT='direct',
+        SUBSTRATE_API_URL='https://api.example', SUBSTRATE_ROUTER_URL='https://router.example',
+        SUBSTRATE_CA_FILE='/run/credentials/ca', SUBSTRATE_TOKEN_FILE='/run/credentials/token',
+        SUBSTRATE_ROUTER_CERT_FILE='/run/credentials/cert', SUBSTRATE_SIGNING_KEY_FILE='/run/credentials/key',
+        SUBSTRATE_ATESPACE='space', SUBSTRATE_ATESPACE_UID='space-uid', SUBSTRATE_TEMPLATE='guest', SUBSTRATE_ACTOR='moyai',
+        SUBSTRATE_WORKER_IDENTITY='user:system:serviceaccount:moyai:worker')
+    _, values = prepared(install_environment)
+    from moyai.deployment_checks import settings
+    configured = settings(values)
+    assert configured.substrate_transport == 'direct'
+    assert configured.substrate_router_url == 'https://router.example'
+    assert validate(values).substrate_transport == 'direct'

@@ -94,7 +94,22 @@ class Settings(KubernetesSandboxConfig):
         default="vm",
         validation_alias=AliasChoices("MOYAI_MODAL_RUNTIME", "MODAL_FUNCTION_RUNTIME"),
     )
-    sandbox_provider: Literal["modal", "lambda", "kubernetes"] = Field(default="modal", validation_alias="SANDBOX_PROVIDER")
+    sandbox_provider: Literal["modal", "lambda", "kubernetes", "substrate"] = Field(default="modal", validation_alias="SANDBOX_PROVIDER")
+    substrate_atespace_uid: str = Field(default="", validation_alias="SUBSTRATE_ATESPACE_UID")
+    substrate_worker_identity: str = Field(default="", validation_alias="SUBSTRATE_WORKER_IDENTITY")
+    substrate_transport: Literal["broker", "direct"] = Field(default="broker", validation_alias="SUBSTRATE_TRANSPORT")
+    substrate_api_url: str = Field(default="", validation_alias="SUBSTRATE_API_URL")
+    substrate_router_url: str = Field(default="", validation_alias="SUBSTRATE_ROUTER_URL")
+    substrate_router_cert_file: str = Field(default="", validation_alias="SUBSTRATE_ROUTER_CERT_FILE")
+    substrate_signing_key_file: str = Field(default="", validation_alias="SUBSTRATE_SIGNING_KEY_FILE")
+    substrate_receipt_prefix: str = Field(default="moyai", validation_alias="SUBSTRATE_RECEIPT_PREFIX")
+    substrate_broker_url: str = Field(default="", validation_alias="SUBSTRATE_BROKER_URL")
+    substrate_token_file: str = Field(default="", validation_alias="SUBSTRATE_TOKEN_FILE")
+    substrate_session_tokens_file: str = Field(default="", validation_alias="SUBSTRATE_SESSION_TOKENS_FILE")
+    substrate_ca_file: str = Field(default="", validation_alias="SUBSTRATE_CA_FILE")
+    substrate_atespace: str = Field(default="", validation_alias="SUBSTRATE_ATESPACE")
+    substrate_template: str = Field(default="", validation_alias="SUBSTRATE_TEMPLATE")
+    substrate_actor: str = Field(default="", validation_alias="SUBSTRATE_ACTOR")
     lambda_region: str = Field(default="us-east-1", validation_alias="LAMBDA_REGION")
     lambda_profile: str = Field(default="", validation_alias="LAMBDA_PROFILE")
     lambda_image: str = Field(default="", validation_alias="LAMBDA_IMAGE")
@@ -311,6 +326,26 @@ class Settings(KubernetesSandboxConfig):
         return value
 
     def validate_worker(self, *, brokered: bool = False) -> None:
+        if self.sandbox_provider == "substrate":
+            from .substrate_control import validate_actor_prefix
+
+            validate_actor_prefix(self.substrate_actor)
+            common = (self.substrate_ca_file, self.substrate_atespace, self.substrate_template, self.substrate_actor)
+            if self.substrate_transport == "direct":
+                required = (*common, self.substrate_atespace_uid, self.substrate_api_url, self.substrate_router_url, self.substrate_token_file,
+                            self.substrate_router_cert_file, self.substrate_signing_key_file, self.substrate_worker_identity, self.artifact_bucket)
+                origins = (self.substrate_api_url, self.substrate_router_url)
+            else:
+                required = (*common, self.substrate_broker_url,
+                            self.substrate_token_file or self.substrate_session_tokens_file)
+                origins = (self.substrate_broker_url,)
+            if not all(required):
+                raise ValueError("Substrate transport configuration is incomplete.")
+            for endpoint in origins:
+                origin = urlsplit(endpoint)
+                if (origin.scheme != "https" or not origin.hostname or origin.username or origin.password
+                        or origin.path not in ("", "/") or origin.query or origin.fragment):
+                    raise ValueError("Substrate transport must use a verified HTTPS origin.")
         if self.sandbox_provider == "kubernetes":
             self.validate_kubernetes()
             if not self.artifact_bucket:

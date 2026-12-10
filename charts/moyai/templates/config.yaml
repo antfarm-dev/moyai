@@ -1,3 +1,15 @@
+{{- if .Values.substrateSandbox.enabled -}}
+{{- if or .Values.kubernetesSandbox.enabled (ne .Values.application.mode "singlePod") -}}
+{{- fail "substrateSandbox requires singlePod and cannot be combined with kubernetesSandbox" -}}
+{{- end -}}
+{{- range $field := list "atespace" "atespaceUid" "template" "signingSecret" -}}
+{{- if not (get $.Values.substrateSandbox $field) -}}
+{{- fail (printf "substrateSandbox.%s is required" $field) -}}
+{{- end -}}
+{{- end -}}
+{{- else if eq (get .Values.config "SANDBOX_PROVIDER") "substrate" -}}
+{{- fail "Enable substrateSandbox to provision projected transport credentials" -}}
+{{- end -}}
 {{- $name := include "moyai.name" . -}}
 {{- $path := include "moyai.path" . -}}
 {{- if .Values.kubernetesSandbox.enabled -}}
@@ -33,8 +45,20 @@
 {{- if and $path (not (regexMatch "^(/[A-Za-z0-9_-]+)+$" $path)) -}}
 {{- fail "publicUrl must use a canonical path of letters, digits, underscores and hyphens" -}}
 {{- end -}}
-{{- if and .Values.temporal.bundled (not .Values.postgresql.enabled) -}}
-{{- fail "bundled Temporal requires postgresql.enabled; otherwise configure external Temporal" -}}
+{{- if gt (int .Values.temporal.database.maxIdleConnections) (int .Values.temporal.database.maxConnections) -}}
+{{- fail "temporal.database.maxIdleConnections cannot exceed maxConnections" -}}
+{{- end -}}
+{{- if and .Values.temporal.bundled (not .Values.postgresql.enabled) (not .Values.temporal.database.host) -}}
+{{- fail "bundled Temporal requires bundled PostgreSQL or temporal.database.host" -}}
+{{- end -}}
+{{- if and .Values.postgresql.enabled .Values.temporal.database.host -}}
+{{- fail "Choose bundled PostgreSQL or temporal.database.host, not both" -}}
+{{- end -}}
+{{- if and .Values.temporal.bundled .Values.temporal.database.host (not .Values.databaseCASecret) -}}
+{{- fail "external Temporal PostgreSQL persistence requires databaseCASecret for verified TLS" -}}
+{{- end -}}
+{{- if and .Values.postgresql.enabled .Values.databaseCASecret -}}
+{{- fail "databaseCASecret is for an external TLS-enabled database, not bundled PostgreSQL" -}}
 {{- end -}}
 {{- if and (eq (urlParse .Values.publicUrl).scheme "http") (not (has (urlParse .Values.publicUrl).hostname (list "localhost" "127.0.0.1"))) -}}
 {{- fail "publicUrl must use HTTPS except for loopback tests" -}}
@@ -65,6 +89,26 @@ data:
   {{- $_ := set $fixed "KUBERNETES_CHECKPOINT_PREFIX" (default (printf "%s/kubernetes" .Values.installationId) .Values.kubernetesSandbox.checkpointPrefix) -}}
   {{- $_ := set $fixed "MOYAI_COMPUTER_TIMEOUT" .Values.kubernetesSandbox.lifetimeSeconds -}}
   {{- $_ := set $fixed "MOYAI_COMPUTER_IDLE_TIMEOUT" .Values.kubernetesSandbox.idleTimeoutSeconds -}}
+  {{- end -}}
+  {{- if .Values.substrateSandbox.enabled -}}
+  {{- $_ := set $fixed "SANDBOX_PROVIDER" "substrate" -}}
+  {{- $_ := set $fixed "SUBSTRATE_TRANSPORT" "direct" -}}
+  {{- $_ := set $fixed "SUBSTRATE_API_URL" .Values.substrateSandbox.apiUrl -}}
+  {{- $_ := set $fixed "SUBSTRATE_ROUTER_URL" .Values.substrateSandbox.routerUrl -}}
+  {{- $_ := set $fixed "SUBSTRATE_ATESPACE" .Values.substrateSandbox.atespace -}}
+  {{- $_ := set $fixed "SUBSTRATE_ATESPACE_UID" .Values.substrateSandbox.atespaceUid -}}
+  {{- $_ := set $fixed "SUBSTRATE_TEMPLATE" .Values.substrateSandbox.template -}}
+  {{- $_ := set $fixed "SUBSTRATE_ACTOR" .Values.substrateSandbox.actorPrefix -}}
+  {{- $_ := set $fixed "SUBSTRATE_RECEIPT_PREFIX" (default (printf "%s/substrate" .Values.installationId) .Values.substrateSandbox.receiptPrefix) -}}
+  {{- $_ := set $fixed "SUBSTRATE_WORKER_IDENTITY" (printf "user:system:serviceaccount:%s:%s" .Release.Namespace (include "moyai.account" .)) -}}
+  {{- $_ := set $fixed "SUBSTRATE_TOKEN_FILE" "/run/moyai-substrate/token/token" -}}
+  {{- $_ := set $fixed "SUBSTRATE_CA_FILE" "/run/moyai-substrate/ca/trust-bundle.pem" -}}
+  {{- $_ := set $fixed "SUBSTRATE_ROUTER_CERT_FILE" "/run/moyai-substrate/router/credential-bundle.pem" -}}
+  {{- $_ := set $fixed "SUBSTRATE_SIGNING_KEY_FILE" "/run/moyai-substrate/signing/signing-key.pem" -}}
+  {{- end -}}
+  {{- if .Values.databaseCASecret -}}
+  {{- $_ := set $fixed "PGSSLMODE" "verify-full" -}}
+  {{- $_ := set $fixed "PGSSLROOTCERT" "/run/moyai-postgres-ca/ca.crt" -}}
   {{- end -}}
   {{- if .Values.temporal.bundled }}{{ $_ := set $fixed "TEMPORAL_API_KEY" "" }}{{ end -}}
   {{- if not (get $fixed "TEMPORAL_ADDRESS") }}{{ fail "temporal.address is required for external Temporal" }}{{ end -}}

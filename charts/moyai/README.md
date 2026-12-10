@@ -175,3 +175,37 @@ and keys. It still requires the normal deployment restart/activation check. Use
 an image built from the same revision as this chart; older images ignore the new
 setting. Docker installs can also set `MOYAI_BROKER_URL` in `.env` and route only
 broker paths through their externally managed authenticated proxy.
+
+## Agent Substrate (experimental trusted-worker provider)
+
+`substrateSandbox.enabled` installs a direct provider instead of Modal, Lambda
+or the native Kubernetes-job provider. It requires an independently provisioned
+exclusive atespace, its pinned UID, a versioned signed-guest template, and an
+existing `signing-key.pem` Secret. Only the worker and initialization preflight
+mount its projected API token, CA, pod certificate and signing key. Do not put a
+global provisioning token in the application. External fleets are not supported
+by this chart option. See [the Antfarm installation guide](../../integration/substrate_install/README.md)
+for provisioning, router access, exact image digests and required live gates.
+
+## External PostgreSQL / CNPG with local Temporal
+
+Disable `postgresql.enabled`, set `databaseSecret` / `databaseSecretKey` to the
+CNPG-generated application Secret (`pg-app` / `uri`), and `databaseCASecret` to
+`pg-ca`. Only its public `ca.crt` is mounted; the runtime verifies the hostname
+using `PGSSLMODE=verify-full`. No admin Secret or URI-assembly Job is needed.
+
+`temporal.bundled` can stay true with `temporal.database.host` pointing to CNPG's
+RW service, plus `user`, `existingSecret` and `passwordKey` for its separate role.
+Create its two databases before Temporal schema initialization. Its schema tool
+and server both use verified database TLS when `databaseCASecret` is configured.
+Do not simultaneously enable the bundled PostgreSQL and an external Temporal
+persistence host. See the fleet installation guide for managed roles, backup,
+restore, connection budget and password-rotation gates.
+
+## Separate object-storage credentials
+
+Set `objectStorageSecret` to an existing Secret containing `accessKey` and
+`secretKey` (Antfarm: `moyai-s3`). Helm maps them explicitly to
+`OBJECT_STORAGE_ACCESS_KEY_ID` and `OBJECT_STORAGE_SECRET_ACCESS_KEY` in the trusted
+roles and installer. Bucket/endpoint remain nonsecret config. Leaving this value
+empty preserves the original runtimeSecret/env credential behavior.

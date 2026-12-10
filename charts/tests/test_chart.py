@@ -11,7 +11,7 @@ CHART = ROOT / 'charts/moyai'
 
 
 def render(example='bundled', release='test', *settings):
-    result = subprocess.run(['helm', 'template', release, str(CHART), '-f', str(CHART / f'ci/{example}.yaml'),
+    result = subprocess.run(['helm', 'template', release, str(CHART), '--kube-version', '1.36.0', '-f', str(CHART / f'ci/{example}.yaml'),
                              *settings], capture_output=True, text=True, check=True)
     return [obj for obj in yaml.safe_load_all(result.stdout) if obj]
 
@@ -127,3 +127,135 @@ def test_default_does_not_expose_a_separate_listener():
 def test_unsafe_or_incompatible_broker_chart_urls_are_rejected(url):
     with pytest.raises(subprocess.CalledProcessError):
         render('bundled', 'test', '--set-string', 'brokerUrl=' + url)
+
+
+def substrate(*settings):
+    return render('bundled', 'test', '--set', 'substrateSandbox.enabled=true',
+                  '--set-string', 'substrateSandbox.atespace=moyai-local',
+                  '--set-string', 'substrateSandbox.atespaceUid=space-uid',
+                  '--set-string', 'substrateSandbox.template=guest-v1',
+                  '--set-string', 'substrateSandbox.signingSecret=moyai-substrate-signing', *settings)
+
+
+def test_substrate_credentials_are_mounted_only_in_worker_and_initialization():
+    objects = substrate()
+    pod = named(objects, 'Deployment', 'test-moyai')['spec']['template']['spec']
+    assert pod['automountServiceAccountToken'] is False
+    privileged = {'substrate-token', 'substrate-ca', 'substrate-router-identity', 'substrate-signing'}
+    for container in pod['containers'] + pod['initContainers']:
+        mounts = {m['name'] for m in container.get('volumeMounts', [])}
+        assert mounts & privileged == (privileged if container['name'] in {'worker', 'initialize'} else set())
+    volumes = {v['name']: v for v in pod['volumes']}
+    projected = volumes['substrate-token']['projected']['sources'][0]['serviceAccountToken']
+    assert projected['audience'] == 'api.ate-system.svc'
+    assert projected['expirationSeconds'] == 3600
+    assert volumes['substrate-signing']['secret']['secretName'] == 'moyai-substrate-signing'
+    config = named(objects, 'ConfigMap', 'test-moyai-config')['data']
+    assert config['SANDBOX_PROVIDER'] == 'substrate'
+    assert config['SUBSTRATE_TRANSPORT'] == 'direct'
+    assert config['SUBSTRATE_WORKER_IDENTITY'] == 'user:system:serviceaccount:default:test-moyai'
+    assert config['SUBSTRATE_ATESPACE_UID'] == 'space-uid'
+    assert config['SUBSTRATE_RECEIPT_PREFIX'] == 'moyai/substrate'
+    assert not [o for o in objects if o['kind'] in {'Role', 'ClusterRole', 'RoleBinding', 'ClusterRoleBinding'}]
+
+
+@pytest.mark.parametrize('setting', [
+    'substrateSandbox.atespace=', 'substrateSandbox.atespaceUid=', 'substrateSandbox.template=',
+    'substrateSandbox.signingSecret=', 'substrateSandbox.apiUrl=http://api.example',
+    'substrateSandbox.routerUrl=https://user:password@router.example',
+    'application.mode=externalFleets', 'kubernetesSandbox.enabled=true',
+])
+def test_incomplete_or_ambiguous_substrate_chart_configuration_is_rejected(setting):
+    with pytest.raises(subprocess.CalledProcessError):
+        substrate('--set-string', setting)
+
+
+def test_substrate_provider_cannot_be_selected_without_managed_credentials():
+    with pytest.raises(subprocess.CalledProcessError):
+        render('bundled', 'test', '--set-string', 'config.SANDBOX_PROVIDER=substrate')
+
+
+def cnpg(*settings):
+    return render('bundled', 'test', '--set', 'postgresql.enabled=false',
+                  '--set-string', 'databaseSecret=pg-app', '--set-string', 'databaseSecretKey=uri',
+                  '--set-string', 'databaseCASecret=pg-ca',
+                  '--set-string', 'temporal.database.host=pg-rw.moyai.svc.cluster.local',
+                  '--set-string', 'temporal.database.existingSecret=moyai-temporal',
+                  '--set-string', 'temporal.database.passwordKey=password', *settings)
+
+
+def test_cnpg_uses_generated_uri_and_only_public_ca_without_bundled_postgres():
+    objects = cnpg()
+    assert not [o for o in objects if o['kind'] == 'Deployment' and o['metadata']['name'].endswith('-postgres')]
+    assert not [o for o in objects if o['kind'] == 'PersistentVolumeClaim' and o['metadata']['name'].endswith('-postgres')]
+    pod = named(objects, 'Deployment', 'test-moyai')['spec']['template']['spec']
+    for container in pod['containers']:
+        if container['name'] == 'proxy':
+            continue
+        env = next(e for e in container['env'] if e['name'] == 'MOYAI_DATABASE_URL')
+        assert env['valueFrom']['secretKeyRef'] == {'name': 'pg-app', 'key': 'uri'}
+        assert any(v['name'] == 'database-ca' for v in container['volumeMounts'])
+    volume = next(v for v in pod['volumes'] if v['name'] == 'database-ca')
+    assert volume['secret'] == {'secretName': 'pg-ca', 'items': [{'key': 'ca.crt', 'path': 'ca.crt'}]}
+    config = named(objects, 'ConfigMap', 'test-moyai-config')['data']
+    assert config['PGSSLMODE'] == 'verify-full'
+    assert config['PGSSLROOTCERT'] == '/run/moyai-postgres-ca/ca.crt'
+
+
+def test_bundled_temporal_can_use_cnpg_with_separate_role_and_verified_tls():
+    objects = cnpg()
+    pod = named(objects, 'Deployment', 'test-moyai-temporal')['spec']['template']['spec']
+    admin = pod['initContainers'][0]
+    env = {e['name']: e for e in admin['env']}
+    assert env['POSTGRES_HOST']['value'] == 'pg-rw.moyai.svc.cluster.local'
+    assert env['POSTGRES_USER']['value'] == 'temporal'
+    assert env['SQL_PASSWORD']['valueFrom']['secretKeyRef'] == {'name': 'moyai-temporal', 'key': 'password'}
+    assert env['SQL_TLS']['value'] == 'true'
+    assert env['SQL_TLS_DISABLE_HOST_VERIFICATION']['value'] == 'false'
+    server = pod['containers'][0]
+    env = {e['name']: e for e in server['env']}
+    assert env['POSTGRES_SEEDS']['value'] == 'pg-rw.moyai.svc.cluster.local'
+    assert env['POSTGRES_PWD']['valueFrom']['secretKeyRef'] == {'name': 'moyai-temporal', 'key': 'password'}
+    assert env['SQL_TLS_ENABLED']['value'] == 'true'
+    assert env['SQL_HOST_VERIFICATION']['value'] == 'true'
+    assert env['SQL_CA']['value'] == '/run/moyai-postgres-ca/ca.crt'
+    ca = next(v for v in pod['volumes'] if v['name'] == 'database-ca')
+    assert ca['secret']['items'] == [{'key': 'ca.crt', 'path': 'ca.crt'}]
+
+
+def test_bundled_postgres_and_external_temporal_database_host_cannot_be_combined():
+    with pytest.raises(subprocess.CalledProcessError):
+        render('bundled', 'test', '--set-string', 'temporal.database.host=pg-rw')
+
+
+
+def test_external_temporal_database_requires_verified_tls_ca():
+    with pytest.raises(subprocess.CalledProcessError):
+        cnpg('--set-string', 'databaseCASecret=')
+
+
+
+def test_temporal_database_pool_limits_are_bounded_and_validated():
+    objects = cnpg('--set', 'temporal.database.maxConnections=5', '--set', 'temporal.database.maxIdleConnections=2')
+    pod = named(objects, 'Deployment', 'test-moyai-temporal')['spec']['template']['spec']
+    env = {e['name']: e.get('value') for e in pod['containers'][0]['env']}
+    assert {k: env[k] for k in ('SQL_MAX_CONNS', 'SQL_MAX_IDLE_CONNS', 'SQL_VIS_MAX_CONNS', 'SQL_VIS_MAX_IDLE_CONNS')} == {
+        'SQL_MAX_CONNS': '5', 'SQL_MAX_IDLE_CONNS': '2', 'SQL_VIS_MAX_CONNS': '5', 'SQL_VIS_MAX_IDLE_CONNS': '2'}
+    with pytest.raises(subprocess.CalledProcessError):
+        cnpg('--set', 'temporal.database.maxConnections=2', '--set', 'temporal.database.maxIdleConnections=3')
+
+
+
+def test_separate_object_storage_secret_maps_keys_without_changing_other_role_credentials():
+    objects = render('bundled', 'test', '--set-string', 'objectStorageSecret=moyai-s3')
+    pod = named(objects, 'Deployment', 'test-moyai')['spec']['template']['spec']
+    for container in pod['containers'] + pod['initContainers']:
+        if container['name'] in {'permissions', 'proxy'}:
+            continue
+        env = {entry['name']: entry for entry in container['env']}
+        assert env['OBJECT_STORAGE_ACCESS_KEY_ID']['valueFrom']['secretKeyRef'] == {'name': 'moyai-s3', 'key': 'accessKey'}
+        assert env['OBJECT_STORAGE_SECRET_ACCESS_KEY']['valueFrom']['secretKeyRef'] == {'name': 'moyai-s3', 'key': 'secretKey'}
+        assert env['MOYAI_DATABASE_URL']['valueFrom']['secretKeyRef'] == {'name': 'moyai-database', 'key': 'MOYAI_DATABASE_URL'}
+    legacy = render()
+    pod = named(legacy, 'Deployment', 'test-moyai')['spec']['template']['spec']
+    assert all('OBJECT_STORAGE_ACCESS_KEY_ID' not in {e['name'] for e in c.get('env', [])} for c in pod['containers'])

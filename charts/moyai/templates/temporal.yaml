@@ -47,14 +47,25 @@ spec:
           image: {{ .Values.temporal.adminImage }}
           command: [/bin/sh, /setup/temporal-schema.sh]
           env:
-            - {name: POSTGRES_HOST, value: {{ include "moyai.name" . }}-postgres}
+            - {name: POSTGRES_HOST, value: {{ default (printf "%s-postgres" (include "moyai.name" .)) .Values.temporal.database.host | quote }}}
+            - {name: POSTGRES_PORT, value: {{ .Values.temporal.database.port | quote }}}
+            - {name: POSTGRES_USER, value: {{ .Values.temporal.database.user | quote }}}
+            {{- if .Values.databaseCASecret }}
+            - {name: SQL_TLS, value: "true"}
+            - {name: SQL_TLS_CA_FILE, value: /run/moyai-postgres-ca/ca.crt}
+            - {name: SQL_TLS_DISABLE_HOST_VERIFICATION, value: "false"}
+            - {name: SQL_TLS_SERVER_NAME, value: {{ .Values.temporal.database.host | quote }}}
+            {{- end }}
             - name: SQL_PASSWORD
               valueFrom:
-                secretKeyRef: {name: {{ .Values.databaseSecret }}, key: TEMPORAL_PASSWORD}
+                secretKeyRef: {name: {{ default .Values.databaseSecret .Values.temporal.database.existingSecret | quote }}, key: {{ .Values.temporal.database.passwordKey | quote }}}
           volumeMounts:
             - name: scripts
               mountPath: /setup
               readOnly: true
+            {{- if .Values.databaseCASecret }}
+            - {name: database-ca, mountPath: /run/moyai-postgres-ca, readOnly: true}
+            {{- end }}
           resources:
             requests: {cpu: 100m, memory: 128Mi}
             limits: {memory: 512Mi}
@@ -63,12 +74,24 @@ spec:
           image: {{ .Values.temporal.image }}
           env:
             - {name: DB, value: postgres12}
-            - {name: DB_PORT, value: "5432"}
-            - {name: POSTGRES_SEEDS, value: {{ include "moyai.name" . }}-postgres}
-            - {name: POSTGRES_USER, value: temporal}
+            - {name: DB_PORT, value: {{ .Values.temporal.database.port | quote }}}
+            - {name: POSTGRES_SEEDS, value: {{ default (printf "%s-postgres" (include "moyai.name" .)) .Values.temporal.database.host | quote }}}
+            - {name: POSTGRES_USER, value: {{ .Values.temporal.database.user | quote }}}
+            {{- if .Values.databaseCASecret }}
+            # Server 1.32 uses SQL_* names, not the auto-setup script's POSTGRES_TLS_*.
+            - {name: SQL_TLS_ENABLED, value: "true"}
+            - {name: SQL_CA, value: /run/moyai-postgres-ca/ca.crt}
+            - {name: SQL_HOST_VERIFICATION, value: "true"}
+            - {name: SQL_HOST_NAME, value: {{ .Values.temporal.database.host | quote }}}
+            {{- end }}
             - name: POSTGRES_PWD
               valueFrom:
-                secretKeyRef: {name: {{ .Values.databaseSecret }}, key: TEMPORAL_PASSWORD}
+                secretKeyRef: {name: {{ default .Values.databaseSecret .Values.temporal.database.existingSecret | quote }}, key: {{ .Values.temporal.database.passwordKey | quote }}}
+            # Bound each Temporal service's persistence pools; visibility never exceeds 10.
+            - {name: SQL_MAX_CONNS, value: {{ .Values.temporal.database.maxConnections | quote }}}
+            - {name: SQL_MAX_IDLE_CONNS, value: {{ .Values.temporal.database.maxIdleConnections | quote }}}
+            - {name: SQL_VIS_MAX_CONNS, value: {{ min 10 .Values.temporal.database.maxConnections | quote }}}
+            - {name: SQL_VIS_MAX_IDLE_CONNS, value: {{ min 10 .Values.temporal.database.maxConnections .Values.temporal.database.maxIdleConnections | quote }}}
             - {name: DBNAME, value: temporal}
             - {name: VISIBILITY_DBNAME, value: temporal_visibility}
             - {name: BIND_ON_IP, value: "0.0.0.0"}
@@ -77,6 +100,9 @@ spec:
             - name: dynamic-config
               mountPath: /etc/temporal/config/dynamicconfig
               readOnly: true
+            {{- if .Values.databaseCASecret }}
+            - {name: database-ca, mountPath: /run/moyai-postgres-ca, readOnly: true}
+            {{- end }}
           ports:
             - name: grpc
               containerPort: 7233
@@ -89,6 +115,12 @@ spec:
             periodSeconds: 5
           resources: {{ .Values.temporal.resources | toJson }}
       volumes:
+        {{- if .Values.databaseCASecret }}
+        - name: database-ca
+          secret:
+            secretName: {{ .Values.databaseCASecret | quote }}
+            items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}
         - name: dynamic-config
           configMap:
             name: {{ include "moyai.name" . }}-temporal-dynamic

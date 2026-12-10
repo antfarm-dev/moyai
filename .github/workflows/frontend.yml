@@ -29,7 +29,8 @@ jobs:
       - run: test -z "$(git ls-files -- native/src/moyai/static)"
   browser:
     name: Browser tests (${{ matrix.shard }}/3)
-    runs-on: ubuntu-latest
+    # Playwright's pinned Linux dependency list targets 24.04; latest now selects 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false

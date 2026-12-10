@@ -1,0 +1,158 @@
+name: Antfarm Substrate installation images
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/substrate-workspace-provider, codex/substrate-direct-installation]
+    paths:
+      - '.github/workflows/substrate-images.yml'
+      - 'Dockerfile'
+      - 'native/**'
+      - 'app/**'
+      - 'integration/substrate_install/**'
+      - 'integration/substrate_poc/guest/**'
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - 'package*.json'
+      - 'frontend/**'
+      - 'scripts/substrate_guest_smoke.py'
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'antfarm-dev/moyai'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: moyai-substrate
+            dockerfile: Dockerfile
+          - name: moyai-substrate-guest
+            dockerfile: integration/substrate_install/guest.Dockerfile
+    steps:
+      - uses: actions/checkout@v4.4.0
+      - uses: docker/setup-buildx-action@v3.12.0
+      - uses: docker/login-action@v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6.19.2
+        id: image
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: moyai-install-smoke:${{ matrix.name }}
+          build-args: MOYAI_BUILD_SHA=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/antfarm-dev/moyai
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}-amd64
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}-amd64
+      - name: Check application startup, authentication and persisted state
+        if: matrix.name == 'moyai-substrate'
+        run: |
+          python3 scripts/docker_smoke.py moyai-install-smoke:moyai-substrate --output evidence/startup
+          docker run --rm --entrypoint /app/.venv/bin/python moyai-install-smoke:moyai-substrate -c \
+            'from moyai import substrate_api, substrate_workspace, substrate_direct_control, substrate_exclusive_api, substrate_receipts, substrate_guest'
+      - name: Check guest UID, signatures, binary files and coding tools
+        if: matrix.name == 'moyai-substrate-guest'
+        run: python3 scripts/substrate_guest_smoke.py moyai-install-smoke:moyai-substrate-guest --output evidence/guest.json
+      - name: Publish the exact checked image
+        id: publish
+        env:
+          NAME: ${{ matrix.name }}
+          REVISION: ${{ github.sha }}
+        run: |
+          image="ghcr.io/antfarm-dev/$NAME:sha-$REVISION"
+          docker tag "moyai-install-smoke:$NAME" "$image"
+          docker push "$image"
+          export IMAGE="$image" NAME REVISION
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          refs = json.loads(subprocess.check_output(['docker', 'image', 'inspect', os.environ['IMAGE'], '--format', '{{json .RepoDigests}}']))
+          ref, = [r for r in refs if r.startswith('ghcr.io/antfarm-dev/' + os.environ['NAME'] + '@sha256:')]
+          Path('evidence').mkdir(exist_ok=True)
+          Path('evidence/image.json').write_text(json.dumps({
+              'source_sha': os.environ['REVISION'], 'image': ref,
+              'architecture': 'amd64', 'container_smoke': 'passed', 'live_qualification': 'pending',
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4.6.2
+        if: always()
+        with:
+          name: ${{ matrix.name }}-${{ github.sha }}
+          path: evidence
+
+  private-registry-tools:
+    if: github.repository == 'antfarm-dev/moyai'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4.4.0
+      - name: Check pinned registry helpers without credentials or network access
+        run: |
+          tool=$(python3 -c 'from integration.substrate_install.private_registry import SKOPEO; print(SKOPEO)')
+          python=$(python3 -c 'from integration.substrate_install.private_registry import PYTHON; print(PYTHON)')
+          docker run --rm --user 65532:65532 --cap-drop ALL --read-only --network none \
+            --tmpfs /work:rw,uid=65532,gid=65532 --entrypoint /bin/sh "$tool" -ec '
+              export HOME=/work XDG_RUNTIME_DIR=/work
+              for bin in skopeo sha256sum cut grep; do command -v "$bin"; done
+              skopeo --version
+              skopeo copy --help | grep -- --preserve-digests
+              skopeo copy --help | grep -- --all
+              skopeo copy --help | grep -- --src-authfile
+              skopeo inspect --help | grep -- --raw
+            '
+          docker run --rm --user 65532:65532 --cap-drop ALL --read-only --network none \
+            --mount type=bind,source="$PWD",target=/repo,readonly \
+            --entrypoint python3 "$python" -B -c \
+            'import runpy; runpy.run_path("/repo/integration/substrate_install/sync_registry_secret.py", run_name="import_check")'
+
+  substrate-bootstrap-tools:
+    if: github.repository == 'antfarm-dev/moyai'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4.4.0
+      - uses: docker/login-action@v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check mounted provisioning modules in the pinned private runtime
+        run: |
+          image=$(python3 -c 'from integration.substrate_install.substrate_bootstrap import APP_IMAGE; print(APP_IMAGE)')
+          python3 - <<'PY'
+          from pathlib import Path
+          from integration.substrate_install.substrate_bootstrap import resources
+          objects = resources()
+          config = next(o for o in objects if o['kind'] == 'ConfigMap' and 'provision_job.py' in o.get('data', {}))
+          job = next(o for o in objects if o['kind'] == 'Job')
+          volume = next(v for v in job['spec']['template']['spec']['volumes'] if v['name'] == 'config')
+          for item in volume['configMap']['items']:
+              path = Path('bootstrap-smoke') / item['path']
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_text(config['data'][item['key']])
+          PY
+          docker run --rm --user 10001:10001 --cap-drop ALL --read-only --network none \
+            --mount type=bind,source="$PWD/bootstrap-smoke",target=/config,readonly \
+            --env PYTHONPATH=/config --entrypoint /app/.venv/bin/python "$image" \
+            -B -m integration.substrate_install.provision_job --help
+          docker run --rm --user 10001:10001 --cap-drop ALL --read-only --network none \
+            --mount type=bind,source="$PWD/bootstrap-smoke",target=/config,readonly \
+            --env PYTHONPATH=/config --entrypoint /app/.venv/bin/python "$image" -B -c \
+            'import base64; from integration.substrate_install.provision import plan; from moyai.substrate_api import SubstrateAPI; from google.protobuf.json_format import ParseDict; from moyai import substrate_ateapi_pb2 as pb; p=plan("moyai-local", "user:system:serviceaccount:moyai:moyai-worker", "registry.example/guest@sha256:"+"a"*64, base64.b64encode(b"p"*32).decode()); ParseDict(p["template"], pb.ActorTemplate()); print("Pinned runtime template/transport imports passed")'

@@ -159,8 +159,19 @@ def configuration(environment: Mapping[str, str], state: dict | None, *, role: s
     elif provider == "kubernetes":
         for field in ("KUBERNETES_SANDBOX_NAMESPACE", "KUBERNETES_SANDBOX_IMAGE"):
             _required(values, field)
+    elif provider == "substrate":
+        mode = values.get("SUBSTRATE_TRANSPORT", "broker")
+        if mode not in {"broker", "direct"}:
+            raise InstallationError("SUBSTRATE_TRANSPORT must be broker or direct.")
+        common = ("SUBSTRATE_CA_FILE", "SUBSTRATE_ATESPACE", "SUBSTRATE_TEMPLATE", "SUBSTRATE_ACTOR")
+        direct = ("SUBSTRATE_ATESPACE_UID", "SUBSTRATE_API_URL", "SUBSTRATE_ROUTER_URL", "SUBSTRATE_TOKEN_FILE",
+                  "SUBSTRATE_ROUTER_CERT_FILE", "SUBSTRATE_SIGNING_KEY_FILE", "SUBSTRATE_WORKER_IDENTITY")
+        for field in (*common, *(direct if mode == "direct" else ("SUBSTRATE_BROKER_URL",))):
+            _required(values, field)
+        if mode == "broker" and not (values.get("SUBSTRATE_TOKEN_FILE") or values.get("SUBSTRATE_SESSION_TOKENS_FILE")):
+            raise InstallationError("Substrate session credentials are required.")
     else:
-        raise InstallationError("SANDBOX_PROVIDER must be modal, lambda or kubernetes.")
+        raise InstallationError("SANDBOX_PROVIDER must be modal, lambda, kubernetes or substrate.")
     modal_runtime = values.get("MOYAI_MODAL_RUNTIME", values.get("MODAL_FUNCTION_RUNTIME", "vm"))
     if modal_runtime not in {"gvisor", "vm"}:
         raise InstallationError("MOYAI_MODAL_RUNTIME must be gvisor or vm.")

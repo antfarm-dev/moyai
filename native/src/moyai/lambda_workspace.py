@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from typing import cast
 
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability
@@ -39,15 +41,22 @@ class LambdaSandbox(AbstractCapability[RunScope]):
 
 class WorkspaceProviders(AbstractCapability[RunScope]):
     """The configured default applies only to new workspaces; refs keep their provider."""
-    def __init__(self, settings: Settings, modal: AbstractCapability[RunScope]):
+    def __init__(self, settings: Settings, modal: AbstractCapability[RunScope] | Callable[[], AbstractCapability[RunScope]]):
         self.settings, self.modal = settings, modal
         self.lambda_sandbox = LambdaSandbox(settings)
+        from .substrate_workspace import SubstrateSandbox
+        self.substrate = SubstrateSandbox(settings)
         from .kubernetes_workspace import KubernetesSandbox
         self.kubernetes = KubernetesSandbox(settings)
 
     def get_workspace(self, ctx: RunContext[RunScope], *, ref: WorkspaceRef | None) -> WorkspaceBackend | None:
         provider = ref.provider if ref else self.settings.sandbox_provider
-        selected = {"modal": self.modal, "lambda": self.lambda_sandbox, "kubernetes": self.kubernetes}.get(provider)
+        if provider == "modal":
+            selected_modal = self.modal
+            if callable(selected_modal) and not hasattr(selected_modal, "get_workspace"):
+                selected_modal = self.modal = selected_modal()
+            return cast(AbstractCapability[RunScope], selected_modal).get_workspace(ctx, ref=ref)
+        selected = {"lambda": self.lambda_sandbox, "kubernetes": self.kubernetes, "substrate": self.substrate}.get(provider)
         if selected is None:
             raise ValueError("Unsupported workspace provider")
         return selected.get_workspace(ctx, ref=ref)
