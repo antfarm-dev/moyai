@@ -60,7 +60,16 @@ def test_template_is_versioned_by_signing_key_and_image_without_private_credenti
     assert len({x['template']['metadata']['name'] for x in (a, b, c)}) == 3
     assert a['policy']['bindings'] == [{'role': 'editor', 'members': ['user:system:serviceaccount:moyai:moyai-worker']}]
     assert a['template']['containers'][0]['env'] == [{'name': 'MOYAI_GUEST_PUBLIC_KEY', 'value': KEY}]
-    assert '10.0.0.0/8' in a['template']['golden_egress_policy']['rules'][0]['to']['except']
+    from google.protobuf.json_format import MessageToDict
+
+    from moyai import substrate_ateapi_pb2 as pb
+    assert MessageToDict(pb.ActorTemplate(**a['template']), preserving_proto_field_name=True) == a['template']
+    container = a['template']['containers'][0]
+    assert container['volume_mounts'] == [{'name': 'identity', 'mount_path': '/run/moyai'}]
+    assert container['wakeup_probe']['http_get'] == {'path': '/health', 'port': 80}
+    assert a['template']['volumes'][0]['system_info']['data_sources'][0]['actor_metadata']['items'][0] == {
+        'field': 'ACTOR_METADATA_FIELD_UID', 'path': 'uid'}
+    assert 'golden_egress_policy' not in a['template']
 
 
 def desired():

@@ -29,11 +29,14 @@ Cluster mutation and Argo registration/sync are operator-run.
   references are checked before preparation, product file operations and keepalive.
   Missing actors and uncertain allocation fail closed; they do not become empty
   replacement workspaces. Immutable S3 receipts survive worker restarts.
-- Guests get a public signing key only. They do not receive the model credential,
-  object-storage credential, worker token, or private signing key. The initial
-  template allows public TCP 80/443, excludes private/metadata CIDRs, and uses the
-  existing `gvisor-large` pool. DNS/worker placement and effective network denial
-  still require live validation.
+- Guests get a public signing key only and read their actor UID from the
+  Substrate system-info volume at `/run/moyai/uid`. They do not receive the model
+  credential, object-storage credential, worker token, or private signing key.
+  The template uses the existing `gvisor-large` pool and grants **no actor egress
+  policy** in this initial synthetic-shell rollout. Network-dependent repository
+  cloning/package installation is not enabled yet. Substrate uses hostname egress
+  policies, not Kubernetes CIDR rules; any later reviewed allowlist and actual
+  private/metadata denial must be validated live.
 - Full snapshots, migration/restore, browser/desktop tooling, per-user resource
   quotas and automated actor garbage collection are **not qualified** by this
   rollout. Preserve S3 allocation receipts and signing/template generations; do

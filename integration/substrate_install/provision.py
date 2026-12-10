@@ -26,21 +26,20 @@ def plan(atespace, worker_identity, guest_image, public_key):
             raise ValueError
     except (ValueError, TypeError):
         raise ValueError('An Ed25519 public key encoded as base64 raw bytes is required') from None
-    template = {
-        'metadata': {'atespace': atespace},
-        'worker_selector': {'match_labels': {'substrate.worker.sandbox_class': 'gvisor',
-                                            'substrate.worker.name': 'gvisor-large'}},
-        'containers': [{'name': 'workspace', 'image': guest_image,
-                        'command': ['python', '/opt/guest/main.py'], 'workdir': '/workspace',
-                        'env': [{'name': 'MOYAI_GUEST_PUBLIC_KEY', 'value': public_key}]}],
-        'resources': {'memory': '768Mi', 'cpu': '1000m'},
-        # Synthetic public-network coding tasks only. No metadata, LAN, pod/service
-        # CIDRs, or credential-bearing access to LiteLLM/MinIO from the actor.
-        'golden_egress_policy': {'rules': [{'to': {'cidr': '0.0.0.0/0', 'except': [
-            '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
-            '172.16.0.0/12', '192.168.0.0/16', '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4']},
-            'ports': [{'protocol': 'TCP', 'port': 443}, {'protocol': 'TCP', 'port': 80}]}]},
-    }
+    from google.protobuf.json_format import MessageToDict
+    from moyai import substrate_ateapi_pb2 as pb
+
+    from integration.substrate_poc.broker.bootstrap import actor_template
+
+    # Reuse the live-tested template: projected actor UID and wakeup probe are
+    # required by the signed guest. Validate against the pinned wire schema,
+    # including protobuf's canonical int64-as-string JSON representation.
+    template = actor_template(atespace, 'pending', guest_image, public_key, None,
+                              'substrate.worker.name', 'gvisor-large')
+    del template['metadata']['name']
+    template = MessageToDict(pb.ActorTemplate(**template), preserving_proto_field_name=True)
+    # No actor egress policy is granted in this initial synthetic-shell rollout.
+    # Substrate egress rules are hostname policies, NOT Kubernetes CIDR rules.
     # New image or signing key means a new immutable template. Never edit the
     # old template while sessions still refer to its actor/key generation.
     version = hashlib.sha256(json.dumps(template, sort_keys=True).encode()).hexdigest()[:16]
@@ -87,7 +86,7 @@ async def provision(api, desired, *, expected_uid=None):
         template = await api.call('CreateActorTemplate', {'actor_template': desired['template']})
     template_uid = identity(template, atespace=space, name=name)
     # UID/name alone is not proof of the intended executable/key/egress definition.
-    for field in ('containers', 'worker_selector', 'resources', 'golden_egress_policy'):
+    for field in ('containers', 'worker_selector', 'resources', 'volumes', 'snapshot_config'):
         if template.get(field) != desired['template'][field]:
             raise ValueError('Template definition differs; reconcile manually')
     return {'atespace': space, 'atespace_uid': uid, 'template': name, 'template_uid': template_uid}

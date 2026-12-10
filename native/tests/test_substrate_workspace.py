@@ -107,4 +107,3 @@ def test_rejects_invalid_session_actor_prefix_before_creating_backend(prefix):
     ctx = SimpleNamespace(deps=SimpleNamespace(workspace_key='session'))
     with pytest.raises(ValueError, match='actor prefix'):
         SubstrateSandbox(settings).get_workspace(ctx, ref=None)
-

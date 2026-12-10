@@ -30,9 +30,13 @@ class SubstrateGuest:
         canonical = "\n".join((self.uid, stamp, nonce, "POST", path, hashlib.sha256(body).hexdigest())).encode()
         headers = {"ate-target-actor": self.target, "X-Actor": self.uid, "X-Time": stamp, "X-Nonce": nonce,
                    "X-Signature": base64.b64encode(self.key.sign(canonical)).decode(), "Content-Type": "application/json"}
-        verify = ssl.create_default_context(cafile=self.ca_path) if self.transport is None else True
+        verify: ssl.SSLContext | bool = True
         if self.transport is None:
-            verify.load_cert_chain(self.client_cert)
+            context = ssl.create_default_context(cafile=self.ca_path)
+            if not self.client_cert:
+                raise ValueError("A router client certificate is required")
+            context.load_cert_chain(self.client_cert)
+            verify = context
         async with httpx.AsyncClient(verify=verify, transport=self.transport, follow_redirects=False, timeout=65) as client:  # noqa: SIM117
             async with client.stream("POST", self.router + path, content=body, headers=headers) as response:
                 if response.status_code != 200:

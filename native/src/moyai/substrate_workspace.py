@@ -9,19 +9,25 @@ import hashlib
 import json
 from collections.abc import Mapping
 
+from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.workspaces import CommandResult, WorkspaceCommand, WorkspaceRef, WorkspaceUnavailableError
 from pydantic_ai.workspaces.protocol import validate_timeout
 
+from .contracts import RunScope
 from .substrate_control import SubstrateControl, validate_actor_prefix
 
 
-class SubstrateSandbox(AbstractCapability):
+class SubstrateSandbox(AbstractCapability[RunScope]):
     """Session-scoped capability; the host authorizes the scope before use."""
     def __init__(self, settings):
         self.settings = settings
 
-    def get_workspace(self, ctx, *, ref):
+    def get_workspace(self, ctx: RunContext[RunScope], *, ref: WorkspaceRef | None):
+        return self.for_scope(ctx.deps, ref=ref)
+
+    def for_scope(self, scope: RunScope, *, ref: WorkspaceRef | None):
+        """Construct after the host has authorized this scope, including saved refs."""
         from pathlib import Path
         settings = self.settings
         if ref is not None and ref.provider != "substrate":
@@ -35,11 +41,11 @@ class SubstrateSandbox(AbstractCapability):
         token_map = getattr(settings, "substrate_session_tokens_file", "")
         if mode == "broker" and not token_map and not settings.substrate_token_file:
             raise ValueError("Substrate broker credentials are not configured")
-        session_key = ctx.deps.workspace_key
+        session_key = scope.workspace_key
         if not isinstance(session_key, str) or not session_key:
             raise ValueError("Substrate workspace session is required")
         if mode == "direct":
-            session_id = getattr(ctx.deps, "session_id", None)
+            session_id = getattr(scope, "session_id", None)
             if not isinstance(session_id, str) or not session_id:
                 raise ValueError("Substrate session identity is required")
             session_key = json.dumps(["substrate-session-v2", session_key, session_id], separators=(",", ":"))
@@ -141,10 +147,8 @@ class SubstrateProductComputer:
         if getattr(settings, "substrate_transport", "broker") == "direct":
             if scope is None:
                 raise WorkspaceUnavailableError("Direct Substrate product computer requires an authorized scope")
-            from types import SimpleNamespace
-
             reference = WorkspaceRef(provider="substrate", id=identity)
-            backend = SubstrateSandbox(settings).get_workspace(SimpleNamespace(deps=scope), ref=reference)
+            backend = SubstrateSandbox(settings).for_scope(scope, ref=reference)
             return _product_computer(backend, identity)
 
         from pathlib import Path

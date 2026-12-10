@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import re
+import ssl
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -26,7 +27,7 @@ def validate_actor_prefix(prefix):
 
 
 class SubstrateControl:
-    def __init__(self, broker_url, token_loader, atespace, template, actor, *, verify=True, transport=None):
+    def __init__(self, broker_url, token_loader, atespace, template, actor, *, verify: ssl.SSLContext | bool | str = True, transport=None):
         parsed = urlsplit(broker_url)
         if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
                 or parsed.path not in ("", "/") or parsed.query or parsed.fragment or verify is False):

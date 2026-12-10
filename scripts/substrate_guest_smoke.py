@@ -5,6 +5,7 @@ This is a local container check, not evidence of Substrate isolation or durabili
 import argparse
 import json
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -33,7 +34,7 @@ def request(path, payload, actor='synthetic-actor'):
  stamp, nonce = str(int(time.time())), uuid4().hex
  canonical = '\\n'.join((actor, stamp, nonce, 'POST', path, hashlib.sha256(body).hexdigest())).encode()
  headers = {'X-Actor': actor, 'X-Time': stamp, 'X-Nonce': nonce, 'X-Signature': base64.b64encode(key.sign(canonical)).decode()}
- req = urllib.request.Request('http://127.0.0.1:8080' + path, data=body, headers=headers)
+ req = urllib.request.Request('http://127.0.0.1:80' + path, data=body, headers=headers)
  with opener.open(req, timeout=10) as response: return json.load(response)
 try:
  request('/file/read', {'path': 'marker'}, actor='wrong-actor')
@@ -61,24 +62,31 @@ def run(image, output):
         return subprocess.run(['docker', *args], check=True, capture_output=True, text=True, timeout=180).stdout
     key = json.loads(docker('run', '--rm', '--entrypoint', 'python', image, '-c', GENERATE))
     container = 'moyai-substrate-guest-smoke-' + uuid4().hex[:12]
+    identity = tempfile.TemporaryDirectory(prefix='moyai-synthetic-identity-')
+    root = Path(identity.name)
+    root.chmod(0o755)
+    (root / 'uid').write_text('synthetic-actor')
+    (root / 'uid').chmod(0o444)
     try:
         docker('run', '--detach', '--name', container, '--env', 'MOYAI_GUEST_PUBLIC_KEY=' + key['public'],
-               '--env', 'SUBSTRATE_ACTOR_UID=synthetic-actor', '--env', 'GUEST_PORT=8080', image)
+               '--mount', f'type=bind,src={root},dst=/run/moyai,readonly', image)
         for _ in range(60):
             health = subprocess.run(['docker', 'exec', container, 'python', '-c',
-                "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=1)"],
+                "import urllib.request; urllib.request.urlopen('http://127.0.0.1:80/health',timeout=1)"],
                 capture_output=True, timeout=5, check=False)
             if health.returncode == 0:
                 break
             time.sleep(.5)
         else:
-            raise RuntimeError('Coding guest did not become ready')
+            logs = subprocess.run(['docker', 'logs', container], capture_output=True, text=True, timeout=10, check=False)
+            raise RuntimeError('Coding guest did not become ready: ' + logs.stderr[-2000:])
         evidence = json.loads(docker('exec', '--env', 'SYNTHETIC_PRIVATE_KEY=' + key['private'],
                                      container, 'python', '-c', VERIFY))
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps({'image': image, **evidence}, indent=2) + '\n')
     finally:
         subprocess.run(['docker', 'rm', '--force', container], capture_output=True, timeout=30, check=False)
+        identity.cleanup()
 
 
 if __name__ == '__main__':
