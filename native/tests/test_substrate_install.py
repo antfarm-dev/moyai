@@ -29,7 +29,7 @@ def test_fleet_has_longest_prefix_route_manual_sync_and_no_global_credentials():
     assert route['spec']['rules'][0]['matches'][0]['path']['value'] == '/moyai'
     assert route['spec']['rules'][0]['backendRefs'][0] == {'name': 'moyai-moyai', 'port': 8080}
     assert resources[0]['metadata']['labels']['ate.dev/api-access'] == 'true'
-    network = next(r for r in resources if r['kind'] == 'NetworkPolicy')
+    network = next(r for r in resources if r['kind'] == 'NetworkPolicy' and r['metadata']['name'] == 'moyai')
     assert network['spec']['egress'][-1] == {'to': [{'ipBlock': {'cidr': '192.168.2.245/32'}}],
         'ports': [{'port': 443, 'protocol': 'TCP'}]}
 
@@ -127,13 +127,58 @@ def test_written_resources_include_shared_gitops_secret_references_once(tmp_path
     write_resources(tmp_path, resources)
     shared = list(yaml.safe_load_all(subprocess.check_output(
         ['kubectl', 'kustomize', str(tmp_path / 'secrets')], text=True)))
-    assert len(shared) == 4
+    assert len(shared) == 5
     assert {obj['kind'] for obj in shared} == {'Namespace', 'OnePasswordItem'}
     full = list(yaml.safe_load_all(subprocess.check_output(
         ['kubectl', 'kustomize', str(tmp_path / 'resources')], text=True)))
-    assert len(full) == 6
+    assert len(full) == 12
     keys = [(obj['kind'], obj['metadata'].get('namespace'), obj['metadata']['name']) for obj in full]
     assert len(keys) == len(set(keys))
     write_resources(tmp_path, resources)
     assert list(yaml.safe_load_all(subprocess.check_output(
         ['kubectl', 'kustomize', str(tmp_path / 'resources')], text=True))) == full
+
+
+
+def test_cnpg_owns_app_credentials_and_reconciles_separate_temporal_databases():
+    app, objects = render(revision='a' * 40, image=IMAGE, atespace='moyai-local',
+                          atespace_uid='space-uid', template='guest-v1', model='gpt-6.1-sol')
+    cluster = next(o for o in objects if o['kind'] == 'Cluster')
+    spec = cluster['spec']
+    assert spec['instances'] == 1 and spec['storage']['storageClass'] == 'longhorn'
+    assert spec['imageName'] == 'ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie'
+    assert spec['enableSuperuserAccess'] is False
+    assert spec['bootstrap']['initdb']['owner'] == 'moyai'
+    assert 'secret' not in spec['bootstrap']['initdb']
+    assert spec['managed']['roles'][0]['passwordSecret'] == {'name': 'moyai-temporal'}
+    role = spec['managed']['roles'][0]
+    assert role['name'] == 'temporal' and not role['superuser'] and not role['createdb'] and not role['createrole']
+    databases = [o for o in objects if o['kind'] == 'Database']
+    assert {d['spec']['name'] for d in databases} == {'temporal', 'temporal_visibility'}
+    assert all(d['spec']['owner'] == 'temporal' and d['spec']['databaseReclaimPolicy'] == 'retain' for d in databases)
+    assert all('Prune=false,Delete=false' == o['metadata']['annotations']['argocd.argoproj.io/sync-options'] for o in [cluster, *databases])
+    names = {o['metadata']['name'] for o in objects if o['kind'] == 'OnePasswordItem'}
+    assert names == {'moyai-runtime', 'moyai-substrate-signing', 'moyai-temporal', 'moyai-pg-backups'}
+    values = app['spec']['sources'][0]['helm']['valuesObject']
+    assert values['postgresql']['enabled'] is False
+    assert (values['databaseSecret'], values['databaseSecretKey'], values['databaseCASecret']) == ('pg-app', 'uri', 'pg-ca')
+    assert values['temporal']['database']['existingSecret'] == 'moyai-temporal'
+
+
+def test_cnpg_backups_and_management_access_are_explicit_and_scoped():
+    from integration.substrate_install.cnpg import API_ENDPOINTS, API_SERVICE
+    _, objects = render(revision='a' * 40, image=IMAGE, atespace='moyai-local',
+                        atespace_uid='space-uid', template='guest-v1', model='gpt-6.1-sol')
+    cluster = next(o for o in objects if o['kind'] == 'Cluster')
+    assert cluster['spec']['backup']['barmanObjectStore']['destinationPath'] == 's3://pg-backups/moyai'
+    assert cluster['spec']['backup']['retentionPolicy'] == '3d'
+    backup = next(o for o in objects if o['kind'] == 'ScheduledBackup')
+    assert backup['spec']['immediate'] is True
+    assert backup['spec']['cluster'] == {'name': 'pg'}
+    policy = next(o for o in objects if o['metadata']['name'] == 'moyai-postgres-management')
+    assert policy['spec']['podSelector'] == {'matchLabels': {'cnpg.io/cluster': 'pg'}}
+    addresses = {peer['ipBlock']['cidr'] for rule in policy['spec']['egress'] for peer in rule['to'] if 'ipBlock' in peer}
+    assert addresses == {ip + '/32' for ip in (*API_ENDPOINTS, API_SERVICE)}
+    management = policy['spec']['ingress'][1]
+    assert management['from'][0]['namespaceSelector']['matchLabels']['kubernetes.io/metadata.name'] == 'cnpg-system'
+    assert management['ports'] == [{'protocol': 'TCP', 'port': 8000}]

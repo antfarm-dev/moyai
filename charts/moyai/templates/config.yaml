@@ -45,8 +45,17 @@
 {{- if and $path (not (regexMatch "^(/[A-Za-z0-9_-]+)+$" $path)) -}}
 {{- fail "publicUrl must use a canonical path of letters, digits, underscores and hyphens" -}}
 {{- end -}}
-{{- if and .Values.temporal.bundled (not .Values.postgresql.enabled) -}}
-{{- fail "bundled Temporal requires postgresql.enabled; otherwise configure external Temporal" -}}
+{{- if and .Values.temporal.bundled (not .Values.postgresql.enabled) (not .Values.temporal.database.host) -}}
+{{- fail "bundled Temporal requires bundled PostgreSQL or temporal.database.host" -}}
+{{- end -}}
+{{- if and .Values.postgresql.enabled .Values.temporal.database.host -}}
+{{- fail "Choose bundled PostgreSQL or temporal.database.host, not both" -}}
+{{- end -}}
+{{- if and .Values.temporal.bundled .Values.temporal.database.host (not .Values.databaseCASecret) -}}
+{{- fail "external Temporal PostgreSQL persistence requires databaseCASecret for verified TLS" -}}
+{{- end -}}
+{{- if and .Values.postgresql.enabled .Values.databaseCASecret -}}
+{{- fail "databaseCASecret is for an external TLS-enabled database, not bundled PostgreSQL" -}}
 {{- end -}}
 {{- if and (eq (urlParse .Values.publicUrl).scheme "http") (not (has (urlParse .Values.publicUrl).hostname (list "localhost" "127.0.0.1"))) -}}
 {{- fail "publicUrl must use HTTPS except for loopback tests" -}}
@@ -93,6 +102,10 @@ data:
   {{- $_ := set $fixed "SUBSTRATE_CA_FILE" "/run/moyai-substrate/ca/trust-bundle.pem" -}}
   {{- $_ := set $fixed "SUBSTRATE_ROUTER_CERT_FILE" "/run/moyai-substrate/router/credential-bundle.pem" -}}
   {{- $_ := set $fixed "SUBSTRATE_SIGNING_KEY_FILE" "/run/moyai-substrate/signing/signing-key.pem" -}}
+  {{- end -}}
+  {{- if .Values.databaseCASecret -}}
+  {{- $_ := set $fixed "PGSSLMODE" "verify-full" -}}
+  {{- $_ := set $fixed "PGSSLROOTCERT" "/run/moyai-postgres-ca/ca.crt" -}}
   {{- end -}}
   {{- if .Values.temporal.bundled }}{{ $_ := set $fixed "TEMPORAL_API_KEY" "" }}{{ end -}}
   {{- if not (get $fixed "TEMPORAL_ADDRESS") }}{{ fail "temporal.address is required for external Temporal" }}{{ end -}}

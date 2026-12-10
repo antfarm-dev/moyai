@@ -17,12 +17,15 @@ envFrom:
 env:
   - name: MOYAI_DATABASE_URL
     valueFrom:
-      secretKeyRef: {name: {{ .Values.databaseSecret | quote }}, key: MOYAI_DATABASE_URL}
+      secretKeyRef: {name: {{ .Values.databaseSecret | quote }}, key: {{ .Values.databaseSecretKey | quote }}}
 {{- end -}}
 {{- define "moyai.mounts" -}}
 volumeMounts:
   - {name: state, mountPath: /data}
   - {name: ingress, mountPath: /data/ingress}
+  {{- if .Values.databaseCASecret }}
+  - {name: database-ca, mountPath: /run/moyai-postgres-ca, readOnly: true}
+  {{- end }}
   {{- if .Values.kubernetesSandbox.enabled }}
   - {name: kubernetes-api, mountPath: /var/run/secrets/moyai-kubernetes, readOnly: true}
   {{- end }}

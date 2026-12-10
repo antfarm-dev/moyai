@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+from .cnpg import resources as cnpg_resources
+
 IMAGE = r'[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}'
 NAME = r'[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?'
 
@@ -25,11 +27,14 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
     values = {
         'image': {'repository': repository, 'digest': digest},
         'publicUrl': 'https://litellm.antfarm.dev/moyai',
-        'installationId': 'moyai', 'runtimeSecret': 'moyai-runtime', 'databaseSecret': 'moyai-database',
+        'installationId': 'moyai', 'runtimeSecret': 'moyai-runtime', 'databaseSecret': 'pg-app',
+        'databaseSecretKey': 'uri', 'databaseCASecret': 'pg-ca',
         'serviceAccount': {'name': 'moyai-worker'},
         'persistence': {'storageClass': 'longhorn', 'size': '5Gi'},
-        'postgresql': {'enabled': True, 'persistence': {'storageClass': 'longhorn', 'size': '20Gi'}},
-        'temporal': {'bundled': True, 'namespace': 'moyai', 'tls': False},
+        'postgresql': {'enabled': False},
+        'temporal': {'bundled': True, 'namespace': 'moyai', 'tls': False,
+                     'database': {'host': 'pg-rw.moyai.svc.cluster.local', 'port': 5432, 'user': 'temporal',
+                                  'existingSecret': 'moyai-temporal', 'passwordKey': 'password'}},
         'imagePullSecrets': [{'name': pull_secret}] if pull_secret else [],
         'config': {'LITELLM_API_BASE': 'http://litellm.litellm.svc:4000/v1', 'AGENT_MODEL': model,
                    'OBJECT_STORAGE_ENDPOINT': 'http://minio.minio.svc.cluster.local:9000',
@@ -44,7 +49,10 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
     secrets = [{'apiVersion': 'onepassword.com/v1', 'kind': 'OnePasswordItem',
                 'metadata': {'name': name, 'namespace': 'moyai'},
                 'spec': {'itemPath': 'vaults/antfarm.dev/items/' + name}}
-               for name in ('moyai-runtime', 'moyai-database', 'moyai-substrate-signing')]
+               for name in ('moyai-runtime', 'moyai-temporal', 'moyai-substrate-signing', 'moyai-pg-backups')]
+    # Reuse the fleet's existing backup identity, with a new Moyai-only prefix.
+    next(item for item in secrets if item['metadata']['name'] == 'moyai-pg-backups')['spec']['itemPath'] = (
+        'vaults/antfarm.dev/items/langfuse-pg-backups')
     route = {'apiVersion': 'gateway.networking.k8s.io/v1', 'kind': 'HTTPRoute',
         'metadata': {'name': 'moyai', 'namespace': 'moyai'}, 'spec': {
             'parentRefs': [{'name': 'antfarm-gateway', 'namespace': 'istio-ingress', 'sectionName': 'https-antfarm'}],
@@ -83,23 +91,29 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
                  'path': 'apps/moyai/resources'}],
             'syncPolicy': {'syncOptions': ['CreateNamespace=true']},
         }}
-    return app, [namespace, *secrets, route, policy]
+    return app, [namespace, *secrets, *cnpg_resources(), route, policy]
 
 
 
 def write_resources(output, resources):
     """Keep shared secret references reusable by prerequisite and full app stages."""
     output = Path(output)
-    secrets = output / 'secrets'
-    directory = output / 'resources'
-    for path in (secrets, directory):
+    groups = {'secrets': [], 'database': [], 'resources': []}
+    for obj in resources:
+        kind, name = obj['kind'], obj['metadata']['name']
+        if kind in {'Namespace', 'OnePasswordItem'}:
+            group = 'secrets'
+        elif obj['apiVersion'] == 'postgresql.cnpg.io/v1' or name == 'moyai-postgres-management':
+            group = 'database'
+        else:
+            group = 'resources'
+        groups[group].append(obj)
+    for group, objects in groups.items():
+        path = output / group
         path.mkdir(parents=True, exist_ok=True)
-    references = [obj for obj in resources if obj['kind'] in {'Namespace', 'OnePasswordItem'}]
-    application = [obj for obj in resources if obj['kind'] not in {'Namespace', 'OnePasswordItem'}]
-    for path, objects in ((secrets, references), (directory, application)):
         (path / 'resources.json').write_text(json.dumps({'apiVersion': 'v1', 'kind': 'List', 'items': objects}, indent=2) + '\n')
-    (secrets / 'kustomization.yaml').write_text('resources:\n  - resources.json\n')
-    (directory / 'kustomization.yaml').write_text('resources:\n  - ../secrets\n  - resources.json\n')
+        bases = '  - ../secrets\n  - ../database\n' if group == 'resources' else ''
+        (path / 'kustomization.yaml').write_text('resources:\n' + bases + '  - resources.json\n')
 
 
 def main():

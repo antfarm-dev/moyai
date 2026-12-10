@@ -173,3 +173,62 @@ def test_incomplete_or_ambiguous_substrate_chart_configuration_is_rejected(setti
 def test_substrate_provider_cannot_be_selected_without_managed_credentials():
     with pytest.raises(subprocess.CalledProcessError):
         render('bundled', 'test', '--set-string', 'config.SANDBOX_PROVIDER=substrate')
+
+
+def cnpg(*settings):
+    return render('bundled', 'test', '--set', 'postgresql.enabled=false',
+                  '--set-string', 'databaseSecret=pg-app', '--set-string', 'databaseSecretKey=uri',
+                  '--set-string', 'databaseCASecret=pg-ca',
+                  '--set-string', 'temporal.database.host=pg-rw.moyai.svc.cluster.local',
+                  '--set-string', 'temporal.database.existingSecret=moyai-temporal',
+                  '--set-string', 'temporal.database.passwordKey=password', *settings)
+
+
+def test_cnpg_uses_generated_uri_and_only_public_ca_without_bundled_postgres():
+    objects = cnpg()
+    assert not [o for o in objects if o['kind'] == 'Deployment' and o['metadata']['name'].endswith('-postgres')]
+    assert not [o for o in objects if o['kind'] == 'PersistentVolumeClaim' and o['metadata']['name'].endswith('-postgres')]
+    pod = named(objects, 'Deployment', 'test-moyai')['spec']['template']['spec']
+    for container in pod['containers']:
+        if container['name'] == 'proxy':
+            continue
+        env = next(e for e in container['env'] if e['name'] == 'MOYAI_DATABASE_URL')
+        assert env['valueFrom']['secretKeyRef'] == {'name': 'pg-app', 'key': 'uri'}
+        assert any(v['name'] == 'database-ca' for v in container['volumeMounts'])
+    volume = next(v for v in pod['volumes'] if v['name'] == 'database-ca')
+    assert volume['secret'] == {'secretName': 'pg-ca', 'items': [{'key': 'ca.crt', 'path': 'ca.crt'}]}
+    config = named(objects, 'ConfigMap', 'test-moyai-config')['data']
+    assert config['PGSSLMODE'] == 'verify-full'
+    assert config['PGSSLROOTCERT'] == '/run/moyai-postgres-ca/ca.crt'
+
+
+def test_bundled_temporal_can_use_cnpg_with_separate_role_and_verified_tls():
+    objects = cnpg()
+    pod = named(objects, 'Deployment', 'test-moyai-temporal')['spec']['template']['spec']
+    admin = pod['initContainers'][0]
+    env = {e['name']: e for e in admin['env']}
+    assert env['POSTGRES_HOST']['value'] == 'pg-rw.moyai.svc.cluster.local'
+    assert env['POSTGRES_USER']['value'] == 'temporal'
+    assert env['SQL_PASSWORD']['valueFrom']['secretKeyRef'] == {'name': 'moyai-temporal', 'key': 'password'}
+    assert env['SQL_TLS']['value'] == 'true'
+    assert env['SQL_TLS_DISABLE_HOST_VERIFICATION']['value'] == 'false'
+    server = pod['containers'][0]
+    env = {e['name']: e for e in server['env']}
+    assert env['POSTGRES_SEEDS']['value'] == 'pg-rw.moyai.svc.cluster.local'
+    assert env['POSTGRES_PWD']['valueFrom']['secretKeyRef'] == {'name': 'moyai-temporal', 'key': 'password'}
+    assert env['SQL_TLS_ENABLED']['value'] == 'true'
+    assert env['SQL_HOST_VERIFICATION']['value'] == 'true'
+    assert env['SQL_CA']['value'] == '/run/moyai-postgres-ca/ca.crt'
+    ca = next(v for v in pod['volumes'] if v['name'] == 'database-ca')
+    assert ca['secret']['items'] == [{'key': 'ca.crt', 'path': 'ca.crt'}]
+
+
+def test_bundled_postgres_and_external_temporal_database_host_cannot_be_combined():
+    with pytest.raises(subprocess.CalledProcessError):
+        render('bundled', 'test', '--set-string', 'temporal.database.host=pg-rw')
+
+
+
+def test_external_temporal_database_requires_verified_tls_ca():
+    with pytest.raises(subprocess.CalledProcessError):
+        cnpg('--set-string', 'databaseCASecret=')

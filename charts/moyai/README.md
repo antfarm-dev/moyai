@@ -186,3 +186,18 @@ mount its projected API token, CA, pod certificate and signing key. Do not put a
 global provisioning token in the application. External fleets are not supported
 by this chart option. See [the Antfarm installation guide](../../integration/substrate_install/README.md)
 for provisioning, router access, exact image digests and required live gates.
+
+## External PostgreSQL / CNPG with local Temporal
+
+Disable `postgresql.enabled`, set `databaseSecret` / `databaseSecretKey` to the
+CNPG-generated application Secret (`pg-app` / `uri`), and `databaseCASecret` to
+`pg-ca`. Only its public `ca.crt` is mounted; the runtime verifies the hostname
+using `PGSSLMODE=verify-full`. No admin Secret or URI-assembly Job is needed.
+
+`temporal.bundled` can stay true with `temporal.database.host` pointing to CNPG's
+RW service, plus `user`, `existingSecret` and `passwordKey` for its separate role.
+Create its two databases before Temporal schema initialization. Its schema tool
+and server both use verified database TLS when `databaseCASecret` is configured.
+Do not simultaneously enable the bundled PostgreSQL and an external Temporal
+persistence host. See the fleet installation guide for managed roles, backup,
+restore, connection budget and password-rotation gates.

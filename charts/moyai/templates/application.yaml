@@ -173,6 +173,12 @@ spec:
             defaultMode: 292
             items: [{key: signing-key.pem, path: signing-key.pem}]
         {{- end }}
+        {{- if .Values.databaseCASecret }}
+        - name: database-ca
+          secret:
+            secretName: {{ .Values.databaseCASecret | quote }}
+            items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}
         - name: state
           persistentVolumeClaim:
             claimName: {{ default (printf "%s-state" $name) .Values.persistence.existingClaim }}

@@ -12,9 +12,10 @@ Cluster mutation and Argo registration/sync are operator-run.
 
 - The existing single-pod Helm topology runs API, coordinator, broker, worker,
   activation and reverse proxy as separate non-root processes/containers.
-- Private installation state is on a Longhorn PVC. The initial local deployment
-  uses the chart's separate PostgreSQL and Temporal services and PVC. Do not scale
-  the application pod; it has shared exclusive installation state.
+- Private installation state is on a Longhorn PVC. PostgreSQL is a dedicated
+  CNPG `Cluster/pg` in namespace `moyai`; the chart's bundled PostgreSQL is disabled.
+  The chart still runs Temporal against that cluster using its own role/databases.
+  Do not scale the application pod; it has shared exclusive installation state.
 - The worker talks directly to Substrate v1 via a projected, rotating audience
   token and verified service TLS, and to the router via projected pod mTLS.
   Only worker and installation initialization mount these credentials and the
@@ -79,15 +80,56 @@ Application owning the references, and do not manually apply individual items.
 | Item / Secret | Required keys |
 | --- | --- |
 | `moyai-runtime` | `LITELLM_API_KEY`, `OBJECT_STORAGE_BUCKET`, `OBJECT_STORAGE_ACCESS_KEY_ID`, `OBJECT_STORAGE_SECRET_ACCESS_KEY`, `WORKSPACE_PASSWORD` |
-| `moyai-database` | `POSTGRES_PASSWORD`, `MOYAI_DB_PASSWORD`, `TEMPORAL_PASSWORD`, `MOYAI_DATABASE_URL` |
+| `moyai-temporal` | `username` = `temporal`, `password` = a dedicated random password |
 | `moyai-substrate-signing` | `signing-key.pem`: Ed25519 PKCS8 private key |
+| `moyai-pg-backups` | Syncs the fleet's existing `langfuse-pg-backups` item (`accessKeyId`, `secretAccessKey`); no new manual backup item |
 
-The chart's `postgres-init.sh` uses `MOYAI_DB_PASSWORD` for the `moyai` role.
-`MOYAI_DATABASE_URL` must use **that same password**, URL-escaped, and point to
-`postgresql://moyai:<escaped-password>@moyai-moyai-postgres:5432/moyai`.
-Check the chart bootstrap script before supplying credentials. It creates the
-Temporal and application databases. PostgreSQL passwords are initial-install
-inputs; changing a Secret does not rotate existing database role passwords.
+**The earlier four-field `moyai-database` item is obsolete for this CNPG path.**
+Do not generate an administrator password or hand-build `MOYAI_DATABASE_URL`.
+CNPG creates and owns `pg-app` (including its correctly encoded `uri`); the chart
+maps that directly to `MOYAI_DATABASE_URL`. CNPG's bootstrap application owner is
+`moyai`, while a managed, non-superuser role `temporal` owns only the separate
+`temporal` and `temporal_visibility` Database CRs. No application superuser access
+is enabled. The 1Password Temporal item needs exactly matching username/role.
+
+### CNPG database stage (operator sync, before workloads)
+
+After the signing and Temporal items exist in 1Password, register/update the
+**same moyai Argo Application** from `apps/moyai/database-application.yaml`. This
+manual-sync stage targets `apps/moyai/database-prerequisites` and manages nine
+objects: namespace, three item references (signing/Temporal/existing backups),
+the CNPG Cluster, two Temporal Database CRs, a ScheduledBackup and the database
+management NetworkPolicy. It does **not** create Moyai/Temporal workloads, the
+web route, runtime-item reference or platform router changes. The signing-only
+stage remains available; don't register two Applications for these objects.
+
+The Cluster follows current fleet conventions: PostgreSQL `18.6-system-trixie`,
+Longhorn 20 GiB, **one instance (not HA)**, `max_connections=200`, WAL compression,
+and MinIO in-tree Barman backups under **`s3://pg-backups/moyai`**, daily at
+03:45 with three-day retention and an immediate first backup. Cluster and database
+resources have `Prune=false,Delete=false`; database reclaim policy is `retain`.
+This matches CNPG **1.30.1**. In-tree Barman is removed in 1.31; move to the Barman
+plugin before that operator upgrade, not as part of this application rollout.
+
+Both Moyai PostgreSQL clients and Temporal verify the CNPG server certificate
+and hostname. Only `pg-ca`'s **ca.crt** is projected into their pods, never ca.key.
+Temporal's schema tool uses `SQL_TLS*` flags/environment; the pinned server's
+configuration uses `SQL_TLS_ENABLED`, `SQL_CA`, `SQL_HOST_VERIFICATION` and
+`SQL_HOST_NAME`. The CNPG pg_hba rules reject plaintext connections.
+
+Its pod-scoped policy preserves operator access on 8000 and instance traffic,
+DNS, MinIO and the exact observed API Service `10.43.0.1:443` / control-plane
+endpoints `192.168.2.220–222:6443`. Recheck these addresses before sync; no API
+permission or API-token mount is added to the Moyai application.
+
+Before full rollout, verify Cluster Ready, generated pg-app, managed Temporal
+role reconciliation, both Database CRs ready, verified-TLS SQL connections and
+role separation, and a completed backup. Rehearse restore into a **new** CNPG
+cluster before declaring recovery qualified; do not overwrite the source or
+reuse its archive prefix for a new writer. No database/schema checks are claimed
+from dry-run admission alone. A password rotation needs the documented
+maintenance/restart procedure because running containers keep their old env;
+changing a Secret is not a zero-downtime rotation guarantee.
 
 Use a dedicated bucket and least-privilege MinIO identity with access to
 `moyai/product/*`, `moyai/native/*`, and `moyai/substrate/*`. Verify conditional
@@ -151,7 +193,7 @@ python -m integration.substrate_install.render_fleet \
 ```
 
 Optionally pass `--pull-secret <existing-secret-name>`. Review and commit
-`application.yaml`, `resources/`, and `secrets/` under **`apps/moyai` in cosmo-fleet**. The Argo
+`application.yaml`, `resources/`, `secrets/`, and `database/` under **`apps/moyai` in cosmo-fleet**. The Argo
 application references that exact path and a full Moyai source commit, and has
 **no automated sync**. Its route preserves `/moyai` (no rewrite); the chart's
 proxy and generated installation base path handle it. It does not modify the
