@@ -214,3 +214,35 @@ async def test_bounded_grpc_preserves_error_after_initial_metadata():
         channel.close()
         server.close()
         await server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_direct_api_accepts_canonical_protobuf_json_int64_resources(monkeypatch, tmp_path):
+    import base64
+
+    from integration.substrate_install.provision import plan
+
+    from moyai import substrate_api
+    desired = plan('space', 'user:system:serviceaccount:moyai:worker',
+                   'ghcr.io/antfarm-dev/guest@sha256:' + 'a' * 64, base64.b64encode(b'p' * 32).decode())
+    token = tmp_path / 'token'
+    token.write_text('synthetic')
+    class Context:
+        def set_alpn_protocols(self, value):
+            pass
+    class Channel:
+        def __init__(self, *args, **kwargs):
+            pass
+        def close(self):
+            pass
+    monkeypatch.setattr(substrate_api.ssl, 'create_default_context', lambda **kwargs: Context())
+    monkeypatch.setattr(substrate_api, 'Channel', Channel)
+    monkeypatch.setattr(substrate_api, 'UnaryUnaryMethod', lambda *args: None)
+    async def bounded(method, request, **kwargs):
+        assert request.actor_template.resources.limits.memory_bytes == 2 * 1024**3
+        assert request.actor_template.volumes[0].system_info.data_sources[0].actor_metadata.items[0].path == 'uid'
+        return request.actor_template
+    monkeypatch.setattr(substrate_api, 'bounded_call', bounded)
+    result = await substrate_api.SubstrateAPI('https://api.example', '/ca', str(token)).call(
+        'CreateActorTemplate', {'actor_template': desired['template']})
+    assert result == desired['template']

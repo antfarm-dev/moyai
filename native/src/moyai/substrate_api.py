@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import jwt
-from google.protobuf.json_format import MessageToDict
+from google.protobuf.json_format import MessageToDict, ParseDict
 from grpclib.client import Channel, UnaryUnaryMethod
 
 from . import substrate_ateapi_pb2 as pb
@@ -73,7 +73,7 @@ class SubstrateAPI:
 
     async def call(self, method, data):
         descriptor = pb.DESCRIPTOR.services_by_name["Control"].methods_by_name[method]
-        request = getattr(pb, descriptor.input_type.name)(**data)
+        request = ParseDict(data, getattr(pb, descriptor.input_type.name)())
         response_type = getattr(pb, descriptor.output_type.name)
         context = ssl.create_default_context(cafile=self.ca_path)
         context.set_alpn_protocols(["h2"])
