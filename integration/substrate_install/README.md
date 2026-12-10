@@ -86,7 +86,8 @@ Do not patch a live parent to the new filter before the new main manifests exist
 
 | Item / Secret | Required keys |
 | --- | --- |
-| `moyai-runtime` | `LITELLM_API_KEY`, `OBJECT_STORAGE_BUCKET`, `OBJECT_STORAGE_ACCESS_KEY_ID`, `OBJECT_STORAGE_SECRET_ACCESS_KEY`, `WORKSPACE_PASSWORD` |
+| `moyai-runtime` | `LITELLM_API_KEY`, `WORKSPACE_PASSWORD` |
+| `moyai-s3` | `accessKey`, `secretKey` from the dedicated MinIO account |
 | `moyai-temporal` | `username` = `temporal`, `password` = a dedicated random password |
 | `moyai-substrate-signing` | `signing-key.pem`: Ed25519 PKCS8 private key |
 | `moyai-pg-backups` | Syncs the fleet's existing `langfuse-pg-backups` item (`accessKeyId`, `secretAccessKey`); no new manual backup item |
@@ -154,6 +155,13 @@ and private signing key; an actor alone is not a database or application backup.
 Use a dedicated scoped LiteLLM key, not the master key, authorized for the chosen
 Responses-capable model. `gpt-6.1-sol` is present in fleet config, but key access,
 streaming and tool calls must be verified; model listing alone is insufficient.
+The app uses `https://s3.antfarm.dev` and bucket `moyai` from nonsecret config.
+Helm maps `moyai-s3/accessKey` and `secretKey` directly to the standard S3 credential
+environment variables; never duplicate those credentials into `moyai-runtime`.
+Legacy installations can still keep storage credentials in runtimeSecret when
+`objectStorageSecret` is empty. The database-only Git source excludes both
+runtime and app-storage item references until the full release.
+
 The generated network policy allows only local services, DNS, Substrate, LiteLLM
 and MinIO, plus the Istio gateway namespace and exactly `192.168.2.245/32:443`
 for the public broker-origin activation probe. That LAN address matched local DNS

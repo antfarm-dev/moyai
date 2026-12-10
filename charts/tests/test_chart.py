@@ -243,3 +243,19 @@ def test_temporal_database_pool_limits_are_bounded_and_validated():
         'SQL_MAX_CONNS': '5', 'SQL_MAX_IDLE_CONNS': '2', 'SQL_VIS_MAX_CONNS': '5', 'SQL_VIS_MAX_IDLE_CONNS': '2'}
     with pytest.raises(subprocess.CalledProcessError):
         cnpg('--set', 'temporal.database.maxConnections=2', '--set', 'temporal.database.maxIdleConnections=3')
+
+
+
+def test_separate_object_storage_secret_maps_keys_without_changing_other_role_credentials():
+    objects = render('bundled', 'test', '--set-string', 'objectStorageSecret=moyai-s3')
+    pod = named(objects, 'Deployment', 'test-moyai')['spec']['template']['spec']
+    for container in pod['containers'] + pod['initContainers']:
+        if container['name'] in {'permissions', 'proxy'}:
+            continue
+        env = {entry['name']: entry for entry in container['env']}
+        assert env['OBJECT_STORAGE_ACCESS_KEY_ID']['valueFrom']['secretKeyRef'] == {'name': 'moyai-s3', 'key': 'accessKey'}
+        assert env['OBJECT_STORAGE_SECRET_ACCESS_KEY']['valueFrom']['secretKeyRef'] == {'name': 'moyai-s3', 'key': 'secretKey'}
+        assert env['MOYAI_DATABASE_URL']['valueFrom']['secretKeyRef'] == {'name': 'moyai-database', 'key': 'MOYAI_DATABASE_URL'}
+    legacy = render()
+    pod = named(legacy, 'Deployment', 'test-moyai')['spec']['template']['spec']
+    assert all('OBJECT_STORAGE_ACCESS_KEY_ID' not in {e['name'] for e in c.get('env', [])} for c in pod['containers'])

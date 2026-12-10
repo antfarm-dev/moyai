@@ -127,11 +127,11 @@ def test_written_resources_include_shared_gitops_secret_references_once(tmp_path
     write_resources(tmp_path, resources)
     shared = list(yaml.safe_load_all(subprocess.check_output(
         ['kubectl', 'kustomize', str(tmp_path / 'secrets')], text=True)))
-    assert len(shared) == 5
+    assert len(shared) == 6
     assert {obj['kind'] for obj in shared} == {'Namespace', 'OnePasswordItem'}
     full = list(yaml.safe_load_all(subprocess.check_output(
         ['kubectl', 'kustomize', str(tmp_path / 'resources')], text=True)))
-    assert len(full) == 12
+    assert len(full) == 13
     keys = [(obj['kind'], obj['metadata'].get('namespace'), obj['metadata']['name']) for obj in full]
     assert len(keys) == len(set(keys))
     write_resources(tmp_path, resources)
@@ -158,8 +158,11 @@ def test_cnpg_owns_app_credentials_and_reconciles_separate_temporal_databases():
     assert all(d['spec']['owner'] == 'temporal' and d['spec']['databaseReclaimPolicy'] == 'retain' for d in databases)
     assert all('Prune=false,Delete=false' == o['metadata']['annotations']['argocd.argoproj.io/sync-options'] for o in [cluster, *databases])
     names = {o['metadata']['name'] for o in objects if o['kind'] == 'OnePasswordItem'}
-    assert names == {'moyai-runtime', 'moyai-substrate-signing', 'moyai-temporal', 'moyai-pg-backups'}
+    assert names == {'moyai-runtime', 'moyai-s3', 'moyai-substrate-signing', 'moyai-temporal', 'moyai-pg-backups'}
     values = app['spec']['sources'][0]['helm']['valuesObject']
+    assert values['objectStorageSecret'] == 'moyai-s3'
+    assert values['config']['OBJECT_STORAGE_BUCKET'] == 'moyai'
+    assert values['config']['OBJECT_STORAGE_ENDPOINT'] == 'https://s3.antfarm.dev'
     assert values['postgresql']['enabled'] is False
     assert (values['databaseSecret'], values['databaseSecretKey'], values['databaseCASecret']) == ('pg-app', 'uri', 'pg-ca')
     assert values['temporal']['database']['existingSecret'] == 'moyai-temporal'
@@ -190,7 +193,7 @@ def test_automatic_pruning_preserves_database_namespace_credentials_and_backup_d
                         atespace_uid='space-uid', template='guest-v1', model='gpt-6.1-sol')
     protected = [o for o in objects if o['kind'] in {'Namespace', 'OnePasswordItem', 'Cluster', 'Database', 'ScheduledBackup'}
                  or o['metadata']['name'] == 'moyai-postgres-management']
-    assert len(protected) == 10
+    assert len(protected) == 11
     assert all(o['metadata']['annotations']['argocd.argoproj.io/sync-options'] == 'Prune=false,Delete=false' for o in protected)
 
 

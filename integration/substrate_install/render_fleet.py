@@ -27,7 +27,7 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
     values = {
         'image': {'repository': repository, 'digest': digest},
         'publicUrl': 'https://litellm.antfarm.dev/moyai',
-        'installationId': 'moyai', 'runtimeSecret': 'moyai-runtime', 'databaseSecret': 'pg-app',
+        'installationId': 'moyai', 'runtimeSecret': 'moyai-runtime', 'objectStorageSecret': 'moyai-s3', 'databaseSecret': 'pg-app',
         'databaseSecretKey': 'uri', 'databaseCASecret': 'pg-ca',
         'serviceAccount': {'name': 'moyai-worker'},
         'persistence': {'storageClass': 'longhorn', 'size': '5Gi'},
@@ -38,7 +38,7 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
                                   'maxConnections': 5, 'maxIdleConnections': 2}},
         'imagePullSecrets': [{'name': pull_secret}] if pull_secret else [],
         'config': {'LITELLM_API_BASE': 'http://litellm.litellm.svc:4000/v1', 'AGENT_MODEL': model,
-                   'OBJECT_STORAGE_ENDPOINT': 'http://minio.minio.svc.cluster.local:9000',
+                   'OBJECT_STORAGE_ENDPOINT': 'https://s3.antfarm.dev', 'OBJECT_STORAGE_BUCKET': 'moyai',
                    'OBJECT_STORAGE_REGION': 'us-east-1', 'OBJECT_STORAGE_PREFIX': 'moyai/product',
                    'MOYAI_NATIVE_OBJECT_PREFIX': 'moyai/native', 'MOYAI_DATABASE_POOL_SIZE': '4'},
         'substrateSandbox': {'enabled': True, 'atespace': atespace, 'atespaceUid': atespace_uid,
@@ -52,7 +52,7 @@ def render(*, revision, image, atespace, atespace_uid, template, model, pull_sec
                 'metadata': {'name': name, 'namespace': 'moyai',
                              'annotations': {'argocd.argoproj.io/sync-options': 'Prune=false,Delete=false'}},
                 'spec': {'itemPath': 'vaults/antfarm.dev/items/' + name}}
-               for name in ('moyai-runtime', 'moyai-temporal', 'moyai-substrate-signing', 'moyai-pg-backups')]
+               for name in ('moyai-runtime', 'moyai-s3', 'moyai-temporal', 'moyai-substrate-signing', 'moyai-pg-backups')]
     # Reuse the fleet's existing backup identity, with a new Moyai-only prefix.
     next(item for item in secrets if item['metadata']['name'] == 'moyai-pg-backups')['spec']['itemPath'] = (
         'vaults/antfarm.dev/items/langfuse-pg-backups')

@@ -253,6 +253,9 @@
     },
     "databaseCASecret": {
       "type": "string"
+    },
+    "objectStorageSecret": {
+      "type": "string"
     }
   },
   "required": [

@@ -15,6 +15,14 @@ envFrom:
   - secretRef: {name: {{ .Values.runtimeSecret | quote }}}
   - configMapRef: {name: {{ include "moyai.name" . }}-config}
 env:
+  {{- if .Values.objectStorageSecret }}
+  - name: OBJECT_STORAGE_ACCESS_KEY_ID
+    valueFrom:
+      secretKeyRef: {name: {{ .Values.objectStorageSecret | quote }}, key: accessKey}
+  - name: OBJECT_STORAGE_SECRET_ACCESS_KEY
+    valueFrom:
+      secretKeyRef: {name: {{ .Values.objectStorageSecret | quote }}, key: secretKey}
+  {{- end }}
   - name: MOYAI_DATABASE_URL
     valueFrom:
       secretKeyRef: {name: {{ .Values.databaseSecret | quote }}, key: {{ .Values.databaseSecretKey | quote }}}

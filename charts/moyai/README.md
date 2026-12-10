@@ -201,3 +201,11 @@ and server both use verified database TLS when `databaseCASecret` is configured.
 Do not simultaneously enable the bundled PostgreSQL and an external Temporal
 persistence host. See the fleet installation guide for managed roles, backup,
 restore, connection budget and password-rotation gates.
+
+## Separate object-storage credentials
+
+Set `objectStorageSecret` to an existing Secret containing `accessKey` and
+`secretKey` (Antfarm: `moyai-s3`). Helm maps them explicitly to
+`OBJECT_STORAGE_ACCESS_KEY_ID` and `OBJECT_STORAGE_SECRET_ACCESS_KEY` in the trusted
+roles and installer. Bucket/endpoint remain nonsecret config. Leaving this value
+empty preserves the original runtimeSecret/env credential behavior.
