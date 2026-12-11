@@ -43,9 +43,17 @@ envFrom:
   - secretRef: {name: {{ .root.Values.runtimeSecret | quote }}}
   - configMapRef: {name: {{ include "moyai.name" .root }}-config}
 env:
+{{- if .root.Values.objectStorageSecret }}
+  - name: OBJECT_STORAGE_ACCESS_KEY_ID
+    valueFrom:
+      secretKeyRef: {name: {{ .root.Values.objectStorageSecret | quote }}, key: accessKey}
+  - name: OBJECT_STORAGE_SECRET_ACCESS_KEY
+    valueFrom:
+      secretKeyRef: {name: {{ .root.Values.objectStorageSecret | quote }}, key: secretKey}
+{{- end }}
   - name: MOYAI_DATABASE_URL
     valueFrom:
-      secretKeyRef: {name: {{ .root.Values.databaseSecret | quote }}, key: MOYAI_DATABASE_URL}
+      secretKeyRef: {name: {{ .root.Values.databaseSecret | quote }}, key: {{ .root.Values.databaseSecretKey | quote }}}
 {{- if and (eq .role "worker") .root.Values.lambdaGuest.supervisorSecret }}
 {{- $secret := .root.Values.lambdaGuest.supervisorSecret }}
 {{- range $key := list "MOYAI_GUEST_TEMPORAL_ADMIN_KEY" "MOYAI_GUEST_TEMPORAL_SIGNING_KEY" }}
@@ -57,6 +65,9 @@ env:
 {{- end -}}
 {{- define "moyai.mounts" -}}
 volumeMounts:
+  {{- if .root.Values.databaseCASecret }}
+  - {name: database-ca, mountPath: /run/moyai-postgres-ca, readOnly: true}
+  {{- end }}
   - {name: state, mountPath: /data}
   {{- if not .operation }}
   - {name: ingress, mountPath: /data/ingress}
@@ -66,6 +77,12 @@ volumeMounts:
   {{- end }}
 {{- end -}}
 {{- define "moyai.applicationVolumes" -}}
+{{- if .root.Values.databaseCASecret }}
+- name: database-ca
+  secret:
+    secretName: {{ .root.Values.databaseCASecret | quote }}
+    items: [{key: ca.crt, path: ca.crt}]
+{{- end }}
 {{- if and .root.Values.kubernetesSandbox.enabled (or (not .operation) (eq .operation "recover-setup")) }}
 - name: kubernetes-api
   projected:

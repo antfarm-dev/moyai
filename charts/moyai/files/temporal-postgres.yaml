@@ -14,8 +14,8 @@
         # password preserves that environment default. The plugin's URI
         # escaping corrupts spaces and its connection attributes trim whitespace.
         password: ""
-        maxConns: {{ .connections }}
-        maxIdleConns: {{ .connections }}
+        maxConns: 5 # Antfarm: per-service pools, leave headroom in shared CNPG
+        maxIdleConns: 2
         maxConnLifetime: "1h"
         tls:
           enabled: true
