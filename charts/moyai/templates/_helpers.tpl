@@ -43,6 +43,10 @@ envFrom:
   - secretRef: {name: {{ .root.Values.runtimeSecret | quote }}}
   - configMapRef: {name: {{ include "moyai.name" .root }}-config}
 env:
+{{- if .root.Values.databaseCASecret }}
+  - {name: PGSSLMODE, value: verify-full}
+  - {name: PGSSLROOTCERT, value: /run/moyai-postgres-ca/ca.crt}
+{{- end }}
 {{- if .root.Values.objectStorageSecret }}
   - name: OBJECT_STORAGE_ACCESS_KEY_ID
     valueFrom:
