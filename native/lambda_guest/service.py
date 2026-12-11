@@ -112,7 +112,7 @@ def freeze():
         raise
 
 
-def transfer(url, path, *, upload=False, checksum=None):
+def transfer(url, path, *, upload=False, checksum=None, server_side_encryption="AES256"):
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args):
             return None
@@ -120,11 +120,13 @@ def transfer(url, path, *, upload=False, checksum=None):
         raise ValueError("Transfer requires HTTPS")
     opener = urllib.request.build_opener(NoRedirect())
     if upload:
+        if server_side_encryption not in {"AES256", "none"}:
+            raise ValueError("Unsupported S3 encryption mode")
+        headers = {"Content-Length": str(path.stat().st_size), "x-amz-checksum-sha256": checksum}
+        if server_side_encryption == "AES256":
+            headers["x-amz-server-side-encryption"] = "AES256"
         with path.open("rb") as stream:
-            request = urllib.request.Request(url, data=stream, method="PUT", headers={
-                "Content-Length": str(path.stat().st_size),
-                "x-amz-checksum-sha256": checksum, "x-amz-server-side-encryption": "AES256",
-            })
+            request = urllib.request.Request(url, data=stream, method="PUT", headers=headers)
             with opener.open(request, timeout=60) as response:
                 if response.status != 200:
                     raise RuntimeError("Upload failed")
@@ -173,7 +175,8 @@ def perform(path, body):
             )
         elif path == "/upload":
             archive = ROOT / "operations" / identity(body["checkpoint"]) / "archive.tar.gz"
-            transfer(body["url"], archive, upload=True, checksum=body["checksum"])
+            transfer(body["url"], archive, upload=True, checksum=body["checksum"],
+                     server_side_encryption=body.get("server_side_encryption", "AES256"))
             result = {"uploaded": True}
         else:
             raise ValueError("Unknown operation")

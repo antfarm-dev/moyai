@@ -6,18 +6,37 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": {"type": "boolean"},
+        "enabled": {
+          "type": "boolean"
+        },
         "name": {
           "type": "string",
           "maxLength": 63,
           "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
         },
         "operation": {
-          "enum": ["", "apply-upgrade", "recover-setup", "verify-checkpoint"]
+          "enum": [
+            "",
+            "apply-upgrade",
+            "recover-setup",
+            "verify-checkpoint"
+          ]
         },
-        "manifest": {"type": "string"},
-        "recipe": {"enum": ["", "source", "target"]},
-        "deadlineSeconds": {"type": "integer", "minimum": 1, "maximum": 86400}
+        "manifest": {
+          "type": "string"
+        },
+        "recipe": {
+          "enum": [
+            "",
+            "source",
+            "target"
+          ]
+        },
+        "deadlineSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        }
       }
     },
     "application": {
@@ -33,11 +52,18 @@
         "highAvailability": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["replicas", "installationSecret"],
+          "required": [
+            "replicas",
+            "installationSecret"
+          ],
           "properties": {
-            "replicas": {"type": "integer", "minimum": 2},
+            "replicas": {
+              "type": "integer",
+              "minimum": 2
+            },
             "installationSecret": {
-              "type": "string", "maxLength": 253,
+              "type": "string",
+              "maxLength": 253,
               "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
             }
           }
@@ -231,15 +257,27 @@
       "additionalProperties": false,
       "properties": {
         "runtimeClass": {
-          "enum": ["isolated-sandbox", "gvisor"]
+          "enum": [
+            "isolated-sandbox",
+            "gvisor"
+          ]
         },
         "gvisorPodOverhead": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cpuMillis", "memoryMiB"],
+          "required": [
+            "cpuMillis",
+            "memoryMiB"
+          ],
           "properties": {
-            "cpuMillis": {"type": "integer", "minimum": 0},
-            "memoryMiB": {"type": "integer", "minimum": 0}
+            "cpuMillis": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "memoryMiB": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         },
         "enabled": {
@@ -309,6 +347,15 @@
           "items": {
             "type": "object"
           }
+        },
+        "s3Encryption": {
+          "type": "string",
+          "enum": [
+            "AES256",
+            "none"
+          ],
+          "default": "AES256",
+          "description": "Explicit SSE opt-out only for Kubernetes receipts/checkpoints; none gives up S3-layer at-rest encryption."
         }
       }
     },

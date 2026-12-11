@@ -91,6 +91,8 @@ kubernetesSandbox:
   startupTimeoutSeconds: 300
   # Empty selects <installationId>/kubernetes within OBJECT_STORAGE_BUCKET.
   checkpointPrefix: ""
+  # Explicit confidentiality trade-off for stores without SSE/KMS. HTTPS stays required.
+  s3Encryption: AES256 # AES256 or "none"
   # Explicit private destinations for package mirrors / private S3 endpoints.
   # Entries are standard Kubernetes NetworkPolicy egress rules.
   extraEgress: []

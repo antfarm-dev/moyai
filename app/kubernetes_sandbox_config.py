@@ -35,6 +35,9 @@ class KubernetesSandboxConfig(BaseSettings):
     kubernetes_checkpoint_prefix: str = Field(
         default="moyai-kubernetes", validation_alias="KUBERNETES_CHECKPOINT_PREFIX",
     )
+    kubernetes_s3_encryption: Literal["AES256", "none"] = Field(
+        default="AES256", validation_alias="KUBERNETES_S3_ENCRYPTION",
+    )
     kubernetes_local_development: bool = Field(
         default=False, validation_alias="KUBERNETES_SANDBOX_LOCAL_DEVELOPMENT",
     )

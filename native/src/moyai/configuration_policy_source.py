@@ -20,7 +20,7 @@ Kind = Literal["public", "credential", "reference"]
 KUBERNETES_PUBLIC = """
 kubernetes_namespace kubernetes_image kubernetes_runtime_class kubernetes_cpu
 kubernetes_memory_gib kubernetes_architecture kubernetes_startup_timeout
-kubernetes_api_url kubernetes_checkpoint_prefix kubernetes_local_development
+kubernetes_api_url kubernetes_checkpoint_prefix kubernetes_local_development kubernetes_s3_encryption
 """
 KUBERNETES_REFERENCES = "kubernetes_token_file kubernetes_ca_file"
 

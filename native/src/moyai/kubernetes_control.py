@@ -380,10 +380,11 @@ class KubernetesComputer:
                 async with asyncio.timeout(timeout):
                     meta = await self.job_operation("/checkpoint", {"id": identity, "timeout": timeout}, timeout=timeout)
                     url = await store.url(
-                        "put_object", key + ".tar.gz", ChecksumSHA256=meta["checksum"], ServerSideEncryption="AES256",
+                        "put_object", key + ".tar.gz", ChecksumSHA256=meta["checksum"], **store.encryption_args,
                     )
                     await self.job_operation("/upload", {
                         "id": uuid4().hex, "checkpoint": identity, "url": url, "checksum": meta["checksum"],
+                        "server_side_encryption": self.control.settings.kubernetes_s3_encryption,
                     }, timeout=timeout)
                     saved = await store.s3(
                         "head_object", Bucket=store.bucket, Key=key + ".tar.gz", ChecksumMode="ENABLED",

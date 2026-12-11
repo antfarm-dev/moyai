@@ -302,3 +302,15 @@ and keys. It still requires the normal deployment restart/activation check. Use
 an image built from the same revision as this chart; older images ignore the new
 setting. Docker installs can also set `MOYAI_BROKER_URL` in `.env` and route only
 broker paths through their externally managed authenticated proxy.
+
+### S3-compatible stores without KMS (Antfarm adaptation)
+
+Kubernetes receipts and checkpoint uploads default to SSE-S3/AES256. Explicitly
+set `kubernetesSandbox.s3Encryption: "none"` (environment
+`KUBERNETES_S3_ENCRYPTION=none`) to omit SSE requests, including presigned upload
+parameters and guest upload headers. This gives up S3-layer at-rest encryption
+for these objects, which can contain source, files and secrets saved inside the
+workspace. HTTPS/no redirects, conditional writes, checksums and authorization
+remain required. Product artifact client-side encryption is not disabled.
+Lambda continues to request AES256 by default. Use matching new app/workspace
+images; old guests do not implement the opt-out. Prefer SSE where KMS is available.

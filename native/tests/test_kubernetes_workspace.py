@@ -267,3 +267,42 @@ async def test_archive_is_not_published_when_uploaded_checksum_disagrees():
         await computer.checkpoint()
     control.store.write.assert_not_awaited()
     assert computer.request.await_args.args[0] == "/checkpoint/finish"
+
+
+@pytest.mark.parametrize("mode,expected", [("AES256", {"ServerSideEncryption": "AES256"}), ("none", {})])
+async def test_s3_encryption_mode_applies_to_receipts_without_weakening_create_fence(mode, expected):
+    store = KubernetesCheckpoints(settings(kubernetes_s3_encryption=mode))
+    store.s3 = AsyncMock()
+    await store.write("installation/receipt.json", {"version": 1}, create=True)
+    method = store.s3.await_args
+    assert method.args == ("put_object",)
+    assert method.kwargs["IfNoneMatch"] == "*"
+    assert {k: v for k, v in method.kwargs.items() if k == "ServerSideEncryption"} == expected
+
+
+def test_s3_encryption_is_secure_by_default_and_rejects_unknown_modes():
+    assert KubernetesCheckpoints(settings()).encryption_args == {"ServerSideEncryption": "AES256"}
+    with pytest.raises(ValueError):
+        settings(kubernetes_s3_encryption="disable-maybe")
+
+
+@pytest.mark.parametrize("mode", ["AES256", "none"])
+async def test_s3_encryption_mode_reaches_presign_and_guest_without_disabling_checksum(mode):
+    control = KubernetesControl(settings(kubernetes_s3_encryption=mode))
+    control.store.url = AsyncMock(return_value="https://storage.invalid/presigned")
+    control.store.s3 = AsyncMock(return_value={"ContentLength": 3, "ChecksumSHA256": "expected"})
+    control.store.write = AsyncMock()
+    computer = KubernetesComputer(control, job(control))
+    computer.job_operation = AsyncMock(side_effect=[
+        {"size": 3, "sha256": "a" * 64, "checksum": "expected"}, {"uploaded": True},
+    ])
+    computer.request = AsyncMock(return_value={})
+    await computer.checkpoint()
+    args = control.store.url.await_args.kwargs
+    assert args["ChecksumSHA256"] == "expected"
+    assert args.get("ServerSideEncryption") == ("AES256" if mode == "AES256" else None)
+    upload = computer.job_operation.await_args_list[1].args[1]
+    assert upload["server_side_encryption"] == mode
+    assert upload["checksum"] == "expected"
+    assert control.store.s3.await_args.kwargs["ChecksumMode"] == "ENABLED"
+    control.store.write.assert_awaited_once()

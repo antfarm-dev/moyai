@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "fingerprint": "30baf2c0e52294880364f194ea18c2bf7630f613a4d68d7e8519b82dabbec7a7",
+  "fingerprint": "770f654506db943049f90af21682b2b6aaf09acebbda4775d36f6caa28382764",
   "fields": [
     {"consumer": "product", "field": "agent_harness", "kind": "public", "names": ["AGENT_HARNESS"]},
     {"consumer": "product", "field": "agent_model", "kind": "public", "names": ["AGENT_MODEL"]},
@@ -54,6 +54,7 @@
     {"consumer": "product", "field": "kubernetes_memory_gib", "kind": "public", "names": ["KUBERNETES_SANDBOX_MEMORY_GIB"]},
     {"consumer": "product", "field": "kubernetes_namespace", "kind": "public", "names": ["KUBERNETES_SANDBOX_NAMESPACE"]},
     {"consumer": "product", "field": "kubernetes_runtime_class", "kind": "public", "names": ["KUBERNETES_SANDBOX_RUNTIME_CLASS"]},
+    {"consumer": "product", "field": "kubernetes_s3_encryption", "kind": "public", "names": ["KUBERNETES_S3_ENCRYPTION"]},
     {"consumer": "product", "field": "kubernetes_startup_timeout", "kind": "public", "names": ["KUBERNETES_SANDBOX_STARTUP_TIMEOUT"]},
     {"consumer": "product", "field": "kubernetes_token_file", "kind": "reference", "names": ["KUBERNETES_TOKEN_FILE"]},
     {"consumer": "product", "field": "lambda_checkpoint_bucket", "kind": "public", "names": ["LAMBDA_CHECKPOINT_BUCKET"]},
@@ -251,6 +252,7 @@
     {"consumer": "native", "field": "kubernetes_memory_gib", "kind": "public", "names": ["KUBERNETES_SANDBOX_MEMORY_GIB", "KUBERNETES_MEMORY_GIB"]},
     {"consumer": "native", "field": "kubernetes_namespace", "kind": "public", "names": ["KUBERNETES_SANDBOX_NAMESPACE", "KUBERNETES_NAMESPACE"]},
     {"consumer": "native", "field": "kubernetes_runtime_class", "kind": "public", "names": ["KUBERNETES_SANDBOX_RUNTIME_CLASS", "KUBERNETES_RUNTIME_CLASS"]},
+    {"consumer": "native", "field": "kubernetes_s3_encryption", "kind": "public", "names": ["KUBERNETES_S3_ENCRYPTION"]},
     {"consumer": "native", "field": "kubernetes_startup_timeout", "kind": "public", "names": ["KUBERNETES_SANDBOX_STARTUP_TIMEOUT", "KUBERNETES_STARTUP_TIMEOUT"]},
     {"consumer": "native", "field": "kubernetes_token_file", "kind": "reference", "names": ["KUBERNETES_TOKEN_FILE"]},
     {"consumer": "native", "field": "lambda_checkpoint_bucket", "kind": "public", "names": ["LAMBDA_CHECKPOINT_BUCKET"]},

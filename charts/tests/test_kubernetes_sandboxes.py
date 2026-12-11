@@ -181,3 +181,15 @@ def test_external_fleet_cannot_render_with_an_ambiguous_identity(fleet):
 def test_single_pod_cannot_select_an_unrelated_fleet_for_sandbox_network_access():
     with pytest.raises(subprocess.CalledProcessError):
         sandboxes("--set", "kubernetesSandbox.externalFleet=unrelated")
+
+
+@pytest.mark.parametrize("mode", ["AES256", "none"])
+def test_kubernetes_s3_encryption_is_an_explicit_operator_setting(mode):
+    objects = sandboxes("--set-string", "kubernetesSandbox.s3Encryption=" + mode)
+    config = named(objects, "ConfigMap", "sandbox-moyai-config")["data"]
+    assert config["KUBERNETES_S3_ENCRYPTION"] == mode
+
+
+def test_unknown_kubernetes_s3_encryption_mode_is_rejected():
+    with pytest.raises(subprocess.CalledProcessError):
+        sandboxes("--set-string", "kubernetesSandbox.s3Encryption=bad")

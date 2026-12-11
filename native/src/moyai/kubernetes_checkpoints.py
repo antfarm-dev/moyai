@@ -28,6 +28,14 @@ class KubernetesCheckpoints:
         self.bucket = settings.artifact_bucket
         self.prefix = settings.kubernetes_checkpoint_prefix
 
+    @property
+    def encryption_args(self) -> dict[str, str]:
+        # Explicit operator opt-out for S3-compatible stores without KMS.
+        # Do not disable HTTPS, checksums, or conditional-write fencing.
+        if self.settings.kubernetes_s3_encryption == "none":
+            return {}
+        return {"ServerSideEncryption": "AES256"}
+
     def key(self, suffix: str) -> str:
         return f"{self.prefix}/{suffix}"
 
@@ -74,7 +82,7 @@ class KubernetesCheckpoints:
     async def write(self, key: str, value: dict[str, Any], *, create: bool = False) -> None:
         await self.s3(
             "put_object", Bucket=self.bucket, Key=key, Body=json.dumps(value).encode(),
-            ContentType="application/json", ServerSideEncryption="AES256",
+            ContentType="application/json", **self.encryption_args,
             **({"IfNoneMatch": "*"} if create else {}),
         )
 

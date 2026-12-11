@@ -12,6 +12,9 @@
 {{- $_ := set $fixed "KUBERNETES_SANDBOX_CPU" .Values.kubernetesSandbox.cpu -}}
 {{- $_ := set $fixed "KUBERNETES_SANDBOX_MEMORY_GIB" .Values.kubernetesSandbox.memoryGiB -}}
 {{- $_ := set $fixed "KUBERNETES_SANDBOX_STARTUP_TIMEOUT" .Values.kubernetesSandbox.startupTimeoutSeconds -}}
+{{- $sse := default "AES256" .Values.kubernetesSandbox.s3Encryption -}}
+{{- if not (has $sse (list "AES256" "none")) }}{{ fail "kubernetesSandbox.s3Encryption must be AES256 or none" }}{{ end -}}
+{{- $_ := set $fixed "KUBERNETES_S3_ENCRYPTION" $sse -}}
 {{- $_ := set $fixed "KUBERNETES_CHECKPOINT_PREFIX" (default (printf "%s/kubernetes" .Values.installationId) .Values.kubernetesSandbox.checkpointPrefix) -}}
 {{- $_ := set $fixed "MOYAI_COMPUTER_TIMEOUT" .Values.kubernetesSandbox.lifetimeSeconds -}}
 {{- $_ := set $fixed "MOYAI_COMPUTER_IDLE_TIMEOUT" .Values.kubernetesSandbox.idleTimeoutSeconds -}}
