@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterable, AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, is_dataclass
+from dataclasses import dataclass, is_dataclass, replace
 
 from pydantic_ai import CapabilityEvent, RunContext
 from pydantic_ai.durable_exec.temporal import workflow_stream_event_handler
@@ -17,6 +17,7 @@ from pydantic_ai.messages import (
     PartDeltaEvent,
     PartEndEvent,
     PartStartEvent,
+    ThinkingPartDelta,
 )
 from temporalio.contrib.workflow_streams import WorkflowStream
 
@@ -60,6 +61,16 @@ def public_model_event(event: AgentStreamEvent) -> bool:
     return isinstance(event, PartDeltaEvent) and event.delta.part_delta_kind == "text"
 
 
+def serializable_stream_event[EventT: AgentStreamEvent](event: EventT) -> EventT:
+    """Drop only the transient merge callback from the copy that crosses Temporal."""
+    if (
+        isinstance(event, PartDeltaEvent) and isinstance(event.delta, ThinkingPartDelta)
+        and callable(event.delta.provider_details)
+    ):
+        return replace(event, delta=replace(event.delta, provider_details=None))
+    return event
+
+
 @dataclass(kw_only=True)
 class ResponseStart(CapabilityEvent, namespace="moyai_ui", name="response_start"):
     run_id: str
@@ -81,7 +92,7 @@ async def root_events(
             not ctx.deps.workflow_public_events
             or public_model_event(event) or public_workflow_event(event)
         ):
-            yield event
+            yield serializable_stream_event(event)
 
 
 async def root_event_stream(ctx: RunContext[RunScope], stream: AsyncIterable[AgentStreamEvent]) -> None:

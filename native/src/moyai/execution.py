@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, get_type_hints
 
 from fastapi import HTTPException
+from pydantic_ai.durable_exec._utils import StreamedActivityResult
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 from temporalio.worker import ActivityInboundInterceptor, ExecuteActivityInput, Interceptor
@@ -14,6 +16,7 @@ from .database import Database
 from .effect_dispatch import dispatch_effect
 from .effects import EFFECT_RESULTS_VERSION, logical_effect_id
 from .inference_usage import INFERENCE_ACTIVITY, InferenceActivity
+from .live_events import serializable_stream_event
 from .performance import computer_timing
 from .storage import ObjectStore
 
@@ -109,6 +112,10 @@ class AuthorizedActivity(ActivityInboundInterceptor):
             try:
                 result = await self.next.execute_activity(input)
                 await usage.result(result)
+                if isinstance(result, StreamedActivityResult):
+                    # The pinned SDK includes raw events in this result, separately from public
+                    # stream publishing. Preserve the full final response and each event's order.
+                    return replace(result, events=[serializable_stream_event(event) for event in result.events])
                 return result
             except Exception as error:
                 if usage.admission_error is not None:
